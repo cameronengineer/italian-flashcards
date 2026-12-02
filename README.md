@@ -1,6 +1,6 @@
 # Italian Flashcards
 
-[Download free Italian Anki flashcards](https://italianflashcards.cameronengineer.com/)
+[Download free Italian Anki flashcards](https://cameronengineer.com/italian-anki-decks/)
 for vocabulary, numbers and verb conjugation, with pictures, audio and real card previews.
 No setup of this repository is needed to use the downloadable decks.
 
