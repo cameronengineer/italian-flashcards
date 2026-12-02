@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://italianflashcards.cameronengineer.com/sitemap.xml

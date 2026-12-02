@@ -1,12 +1,19 @@
-"""Build the static website in ``site/`` from your finished decks.
+"""Export the public decks and the data for the Italian Anki decks pages.
 
 Not part of the pipeline: ``./run.sh`` never calls this. Run it by hand
 (``python3 tools/build_site.py``, standard library only) after the decks in
-``decks/`` have changed, then commit ``site/`` and push; Render serves it.
+``decks/`` have changed. The pages themselves are built by the website
+repository, cameronengineer-site, at https://cameronengineer.com/italian-anki-decks/.
 
-Writes public copies of the decks to ``site/downloads/`` and ``site/index.html``
-(from ``tools/index.template.html``, with real counts) and ``site/samples/``.
-Each copy is the original package with
+Writes
+
+* public copies of the decks to ``dist/decks/``, to upload as the assets of the
+  ``decks`` GitHub release (``gh release upload decks dist/decks/*.apkg --clobber``),
+* ``content/italian/site_data.json`` and ``content/italian/samples/`` in the
+  website checkout: ``../cameronengineer-site`` unless ``CAMERONENGINEER_SITE``
+  names another folder. Commit them there; Render rebuilds the site on push.
+
+Each public deck is the original package with
 
 * the ``Tutto bene`` tag removed (that list is gone and never published),
 * ``Dormant`` verb decks renamed ``More tenses`` and un-suspended.
@@ -18,8 +25,8 @@ deck never is.
 from __future__ import annotations
 
 import datetime
-import html as _html
 import json
+import os
 import re
 import sqlite3
 import hashlib
@@ -30,8 +37,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DECKS_DIR = ROOT / "decks"
-SITE_DIR = ROOT / "site"
-TOOLS_DIR = ROOT / "tools"
+DIST_DIR = ROOT / "dist" / "decks"
+WEBSITE_DIR = Path(os.environ.get("CAMERONENGINEER_SITE", ROOT.parent / "cameronengineer-site"))
+EXPORT_DIR = WEBSITE_DIR / "content" / "italian"
 # The textbook list is purged: its deck is never published and its tag never ships.
 PRIVATE_DECKS = {"italian_core_tutto_bene"}
 PRIVATE_TAGS = {"list::tutto-bene"}
@@ -84,11 +92,11 @@ def _sanitise(src: Path, dst: Path) -> dict:
 
 
 def _samples(public: dict[str, Path]) -> list[dict]:
-    """Copy the sample cards' fields, picture and recording into site/samples/."""
+    """Copy the sample cards' fields, picture and recording into the website's samples/."""
     import html
 
-    out_dir = SITE_DIR / "samples"
-    out_dir.mkdir(exist_ok=True)
+    out_dir = EXPORT_DIR / "samples"
+    out_dir.mkdir(parents=True, exist_ok=True)
     found = []
     for stem, italian in SAMPLES:
         with zipfile.ZipFile(public[stem]) as z, tempfile.TemporaryDirectory() as tmp:
@@ -196,89 +204,6 @@ GROUPS = [
         ],
     ),
 ]
-
-
-def _size(n: int) -> str:
-    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{n / 1e3:.0f} KB"
-
-
-def _deck_groups(decks: dict, new_at: dict) -> str:
-    e = _html.escape
-    fill = {f"new_{k}": f"{v:,}" for k, v in new_at.items()}
-    out = []
-    for gid, title, blurb, items in GROUPS:
-        rows = []
-        for stem, name, desc in items:
-            d = decks[stem]
-            rows.append(
-                f'''<li>
-  <div><span class="deck-name">{e(name)}</span><br>{e(desc.format(**fill))}<br><small>{d["cards"]:,} cards · {_size(d["bytes"])}</small></div>
-  <a href="{DOWNLOAD_BASE}{e(d["file"])}" aria-label="Download {e(name)} deck">Download<span class="vh"> the {e(name)} deck</span> <span aria-hidden="true">↓</span></a>
-</li>'''
-            )
-        out.append(f'<div class="deck-group" id="deck-{gid}"><div class="group-intro"><h3>{e(title)}</h3><p>{e(blurb)}</p></div><ul class="decks">{chr(10).join(rows)}</ul></div>')
-    return "\n".join(out)
-
-
-def _sample_html(s: dict, lazy: bool = False) -> str:
-    e = _html.escape
-    production = not s["recognition"]
-    label = "Verb form" if s["deck"].startswith("italian_verbs_") else "Noun phrase" if s["deck"] == "italian_noun_phrases" else "Vocabulary"
-    slug = e(s["slug"])
-    loading = ' loading="lazy"' if lazy else ""
-    # The alt text is the English only: on an English → Italian card the picture is the prompt.
-    picture = (f'<img src="samples/{slug}.jpg" alt="Illustration for {e(s["english"])}"'
-               f' width="512" height="384" decoding="async"{loading}>')
-    audio = f'<audio controls preload="none" aria-label="Pronunciation of {e(s["italian"])}" src="samples/{slug}.mp3">Your browser does not support audio. <a href="samples/{slug}.mp3">Download the recording of {e(s["italian"])}</a>.</audio>'
-    italian = f'<div class="word" lang="it">{e(s["italian"])}</div><div class="ipa">{e(s["ipa"])}</div>'
-    english = f'<div class="word">{e(s["english"])}</div>'
-    hint = f'<p class="det">{e(s["hint"])}</p>' if s["hint"] else ""
-    front = picture + english + hint if production else italian + audio
-    back = italian + audio if production else english + picture
-    ex = ""
-    if s["example"]:
-        ex = f'<p class="ex"><span lang="it">{e(s["example"][0])}</span><br><small>{e(s["example"][1])}<br>{e(s["example"][2])}</small></p>'
-    fact = f'<p class="fact"><b>{e(s["facttitle"] or "Did you know?")}</b> {e(s["fact"])}</p>' if s["fact"] else ""
-    details = " · ".join(x for x in (s["details"], s["forms"]) if x)
-    return f'''<div class="sample-panel" id="sample-{slug}" aria-labelledby="label-{slug}">
-  <h3 id="label-{slug}" class="sample-label">{label} · {"English → Italian" if production else "Italian → English"}</h3>
-  <div class="sample">
-    <div class="side"><small>Front</small>{front}</div>
-    <div class="side"><small>Back</small>{back}<p class="det">{e(details)}</p><p>{e(s["note"])}</p>{ex}{fact}</div>
-  </div>
-</div>'''
-
-
-def render_page(data: dict) -> None:
-    """site/index.template.html → site/index.html with real counts."""
-    decks = data["decks"]
-    missing = {s for _g, _t, _b, items in GROUPS for s, _n, _d in items} - set(decks)
-    if missing:
-        raise SystemExit(f"page lists decks that were not built: {sorted(missing)}")
-    page = (TOOLS_DIR / "index.template.html").read_text(encoding="utf-8")
-    st = data["stats"]
-    swaps = {
-        "{{DECKS}}": _deck_groups(decks, st["new_at"]),
-        "{{WORDS}}": f"{st['words'] // 100 * 100:,}+",
-        "{{VERB_FORMS}}": f"{st['verb_forms'] // 100 * 100:,}+",
-        "{{DECK_COUNT}}": str(len(decks)),
-        "{{TOTAL_SIZE}}": f"{sum(d['bytes'] for d in decks.values()) / 1e6:,.0f} MB",
-        # Only the first panel shows at load; the hidden ones fetch their picture when opened.
-        "{{SAMPLE}}": "\n".join(_sample_html(sample, lazy=i > 0) for i, sample in enumerate(
-            s for s in data["samples"]
-            if s["deck"] in {"italian_cils_a1", "italian_verbs_learning_presente", "italian_noun_phrases"})),
-        "{{BUILT}}": datetime.date.today().strftime("%B %Y"),
-    }
-    for key, value in swaps.items():
-        page = page.replace(key, value)
-    (SITE_DIR / "index.html").write_text(page, encoding="utf-8")
-    # Work both as a standalone script and as an imported build helper.
-    import sys
-    try:
-        from .site_pages import build
-    except ImportError:  # python3 tools/build_site.py
-        from site_pages import build
-    build(data, sys.modules[__name__])
 
 
 _WORD_DECKS = [
@@ -399,16 +324,24 @@ def coverage(stems) -> tuple[list[str], list[str]]:
     return sorted(listed - set(stems)), sorted(set(stems) - listed)
 
 
+def export_groups() -> list[dict]:
+    """GROUPS as JSON for the website: which decks it lists, in order, with their copy."""
+    return [{"id": gid, "title": title, "blurb": blurb,
+             "decks": [{"stem": stem, "name": name, "description": desc} for stem, name, desc in items]}
+            for gid, title, blurb, items in GROUPS]
+
+
 def main() -> int:
-    print("Building site/ from decks/")
-    out_dir = SITE_DIR / "downloads"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    if not (WEBSITE_DIR / "build.py").is_file():
+        raise SystemExit(f"{WEBSITE_DIR} is not the website checkout: set CAMERONENGINEER_SITE")
+    print(f"Exporting decks to {DIST_DIR.relative_to(ROOT)}/ and page data to {EXPORT_DIR}/")
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
     decks = {}
     for src in sorted(DECKS_DIR.glob("*.apkg")):
         if src.stem in PRIVATE_DECKS:
             print(f"  skip   {src.name} (private source)")
             continue
-        dst = out_dir / src.name.replace("_dormant_", "_more_tenses_")
+        dst = DIST_DIR / src.name.replace("_dormant_", "_more_tenses_")
         counts = _sanitise(src, dst)
         if counts["tutto_left"]:
             raise SystemExit(f"{dst.name}: Tutto bene tag left after sanitising")
@@ -422,14 +355,17 @@ def main() -> int:
         )
     for stem in unlisted:
         print(f"  note   {stem} is built but not on the site (add it to GROUPS in tools/build_site.py)")
-    samples = _samples({stem: out_dir / info["file"] for stem, info in decks.items()})
-    data = {"decks": decks, "samples": samples}
-    data["stats"] = _stats({stem: out_dir / info["file"] for stem, info in decks.items()})
+    public = {stem: DIST_DIR / info["file"] for stem, info in decks.items()}
+    samples = _samples(public)
+    today = datetime.date.today()
+    data = {"generated": today.isoformat(), "generated_label": today.strftime("%B %Y"),
+            "download_base": DOWNLOAD_BASE, "groups": export_groups(),
+            "decks": decks, "samples": samples, "stats": _stats(public)}
     data["stats"]["verb_forms"] = sum(d["notes"] for stem, d in decks.items() if stem.startswith("italian_verbs_"))
-    (TOOLS_DIR / "site_data.json").write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"  ok     {len(samples)} sample cards → site/samples/")
-    render_page(data)
-    print("  ok     site/index.html")
+    (EXPORT_DIR / "site_data.json").write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"  ok     {len(samples)} sample cards → {EXPORT_DIR / 'samples'}")
+    print(f"  ok     {EXPORT_DIR / 'site_data.json'}")
+    print("Next: upload dist/decks/*.apkg to the 'decks' release if they changed, then commit and push the website.")
     return 0
 
 
