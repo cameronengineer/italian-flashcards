@@ -205,14 +205,14 @@ def apply(conn, lexeme_id: str | None = None):
             apply_form_prompts(conn, lid)
             continue
         elif field == "fact":
-            from .facts import normalise
+            from .facts import row_key
 
             lemma = conn.execute("SELECT lemma FROM lexemes WHERE id=?", (lid,)).fetchone()[0]
             conn.execute(
                 # 'keep': a corrected fact needs no further fact check.
                 "INSERT OR REPLACE INTO word_facts(word,has_fact,kind,fact,confidence,model,checked) VALUES(?,?,?,?,?,?,'keep')",
                 (
-                    normalise(lemma),
+                    row_key(conn, lid, lemma),
                     bool(value.get("text")),
                     value.get("kind"),
                     value.get("text"),
@@ -240,13 +240,22 @@ def phrase_changes(conn, field: str) -> dict[tuple[str, str, str], str]:
 
 
 def own_facts(conn) -> dict[str, dict]:
-    """word id → its corrected fact, shaped like a ``word_facts`` row.
+    """word id → the fact that is its alone, shaped like a ``word_facts`` row: its
+    correction, else the row under its own id.
 
-    ``word_facts`` holds one fact per spelling, so ci (us) and ci (there) share
-    a row there; a word's own correction always goes before the shared row. A
-    fact that was taken off reads as dropped.
+    Other rows are per spelling, so ci (us) and ci (there) would share one; a
+    word's own fact always goes before the shared row. A fact that was taken off,
+    or that the word doesn't have, reads as dropped.
     """
+    from .settings import settings
+
     out = {}
+    for r in conn.execute("SELECT f.* FROM word_facts f JOIN lexemes l ON l.id=f.word"):
+        shown = r["has_fact"] and (r["confidence"] or 0) >= settings.facts.min_confidence
+        out[r["word"]] = {
+            **{k: r[k] for k in ("kind", "fact", "confidence", "checked_text")},
+            "checked": r["checked"] if shown else "drop",
+        }
     for lid, value in conn.execute("SELECT lexeme_id, value_json FROM overrides WHERE field='fact'"):
         v = json.loads(value)
         out[lid] = {
