@@ -249,3 +249,148 @@ class LinguisticCorpusTests(unittest.TestCase):
         station = fields["cognate:stazione"]
         self.assertEqual((station["English"], station["Hint"]), ("station", ""))
         self.assertIn("-zione = -tion", station["Details"])
+
+    def test_a_noun_for_men_and_women_shows_both_plurals(self):
+        for plural, gender, shown in (
+            ("azzardi", "masculine", "gli azzardi"),
+            ("poesie", "feminine", "le poesie"),
+            ("clienti", "both", "i/le clienti"),
+            ("insegnanti", "both", "gli/le insegnanti"),
+            ("turisti / turiste", "both", "i turisti / le turiste"),
+        ):
+            with self.subTest(plural=plural):
+                self.assertEqual(italian.plural_display(plural, gender), shown)
+
+    def test_adjectives_without_a_dictionary_entry_get_their_regular_forms(self):
+        for word, shown in (
+            ("ferito", "ferito ferita feriti ferite"),
+            ("tuo", "tuo tua tuoi tue"),
+            ("poco", "poco poca pochi poche"),
+            ("quello", "quel/quello quella quei/quegli quelle"),
+            ("nessuno", "nessuno nessuna"),
+            ("entrambi", "entrambi entrambe"),
+            # One form, or a plural the ending doesn't tell (-chi or -ci): nothing is guessed.
+            *((word, "") for word in ("ogni", "ex", "mini", "qualche", "diciotto", "simpatico", "serio")),
+        ):
+            with self.subTest(word=word):
+                self.assertEqual(" ".join(italian.adjective_forms(word).values()), shown)
+
+    def test_verbs_with_one_pronoun(self):
+        for verb, aux, participle, person, shown in (
+            ("smetterla", "avere", "smessola", "io", ("l'ho smessa",) * 2),
+            ("dirne", "avere", "dettone", "io", ("ne ho detto",) * 2),  # never n'ho
+            ("metterci", "avere", "messoci", "tu", ("ci hai messo",) * 2),  # never c'hai
+            ("volerci", "essere", "volutoci", "lui_lei", ("c'è voluto/a", "c'è voluto")),
+            ("esserci", "essere", "statoci", "loro", ("ci sono stati/e", "ci sono stati")),
+        ):
+            with self.subTest(verb=verb):
+                self.assertEqual(italian.pair_compound(verb, aux, "presente", participle, person), shown)
+        self.assertEqual(italian.pair_progressive("smetterla", "smettendola", "noi"), "la stiamo smettendo")
+        self.assertEqual(italian.plain_participle("smessola", "smetterla"), "smessa")
+        for verb, form, shown in (
+            ("esserci", "ci è", "c'è"),
+            ("esserci", "ci era", "c'era"),
+            ("esserci", "ci sono", "ci sono"),
+            ("avercela", "ce la ho", "ce l'ho"),
+            ("averne", "ne ho", "ne ho"),
+            ("smetterla", "smettila", "smettila"),
+            ("lavarsi", "ci alziamo", "ci alziamo"),
+        ):
+            with self.subTest(form=form):
+                self.assertEqual(italian.contracted(verb, form), shown)
+
+    def test_an_infinitive_with_pronouns_is_conjugated_as_its_plain_verb(self):
+        def entry(word, participle="", gerund="", forms=()):
+            tables = [
+                (participle, ["participle", "past"]),
+                (gerund, ["gerund"]),
+                ("avére", ["auxiliary"]),
+                *forms,
+            ]
+            return {"word": word, "forms": [{"form": f, "tags": t} for f, t in tables] if forms else []}
+
+        def commands(tu, lei, noi, voi):
+            return [
+                (tu, ["imperative", "second-person", "singular"]),
+                (lei, ["formal", "imperative", "second-person-semantically", "singular"]),
+                (noi, ["first-person", "imperative", "plural"]),
+                (voi, ["imperative", "plural", "second-person"]),
+            ]
+
+        io = ["first-person", "indicative", "present", "singular"]
+        plain = {
+            "dire": entry(
+                "dire", "détto", "dicèndo", [("dìco", io), *commands("dì", "dìca", "diciàmo", "dìte")]
+            ),
+            "mettere": entry(
+                "mettere", "mésso", "mettèndo", [("métto", io), *commands("métti", "métta", "mettiàmo", "mettéte")]
+            ),
+        }  # fmt: skip
+        with patch.object(kaikki, "entries", lambda word, pos: [plain[word]] if word in plain else []):
+            dirne = kaikki.verb_info(entry("dirne"))
+            mettercela = kaikki.verb_info(entry("mettercela"))
+            self.assertEqual(kaikki.verb_info(entry("vattelappesca"))["forms"], {})
+        self.assertEqual(dirne["forms"]["presente"], {"io": "ne dico"})
+        self.assertEqual(
+            dirne["forms"]["imperativo"],
+            {"tu": "dinne", "Lei": "ne dica", "noi": "diciamone", "voi": "ditene"},
+        )
+        self.assertEqual((dirne["auxiliary"], dirne["past_participle"]), ("avere", "dettone"))
+        self.assertEqual(
+            list(mettercela["forms"]["imperativo"].values()),
+            ["metticela", "ce la metta", "mettiamocela", "mettetecela"],
+        )
+        self.assertEqual(
+            italian.pair_compound("mettercela", "avere", "presente", mettercela["past_participle"], "io")[0],
+            "ce l'ho messa",
+        )
+
+    def test_a_mixed_verbs_auxiliary_follows_the_meaning_taught(self):
+        def usage(lemma, prompt, construction="", tags=(), function="", features=None):
+            chosen = {"source_id": "s", "tags": list(tags), "context": {"cils_function": function}}
+            sense = {
+                "prompt": prompt,
+                "source_id": "s",
+                "context": json.dumps(
+                    {"candidates": [chosen, {"source_id": "other", "tags": ["transitive"]}]}
+                ),
+                "features": json.dumps(features or {"auxiliary": "", "construction": construction}),
+            }
+            return semantics.usage({"lemma": lemma, "forms_json": '{"auxiliary": "both"}'}, sense)
+
+        both = "transitive (avere) or intransitive (essere)"
+        for lemma, prompt, extra, auxiliary in (
+            ("cambiare", "to change", {"construction": both, "function": "verbo transitivo"}, "avere"),
+            ("passare", "to pass", {"construction": both, "tags": ["ambitransitive"]}, "avere"),
+            ("passare", "to spend (time)", {}, "avere"),
+            ("passare", "to go by", {"construction": "intransitive"}, "essere"),
+            ("saltare", "to jump", {"construction": "intransitive or transitive"}, "avere"),
+            ("convivere", "to live together", {}, "avere"),
+            ("rotolare", "to roll", {"construction": "transitive"}, "avere"),
+            # What Claude, the audit or you decided is never second-guessed.
+            ("passare", "to pass", {"features": {"auxiliary": "essere"}}, "essere"),
+            # Nothing settles it: no guess.
+            ("rotolare", "to roll", {"construction": both, "tags": ["intransitive"]}, ""),
+        ):
+            with self.subTest(lemma=lemma, prompt=prompt):
+                self.assertEqual(usage(lemma, prompt, **extra).get("auxiliary"), auxiliary)
+        # "I changed" alone would also be sono cambiato, and "I changed it" is l'ho cambiato.
+        self.assertIn("I have changed (something)", usage("cambiare", "to change", both)["construction"])
+        self.assertEqual(usage("saltare", "to jump", "intransitive")["construction"], "intransitive")
+
+    def test_the_infinitive_card_says_when_each_auxiliary_is_used(self):
+        def label(lemma, prompt, auxiliary, dictionary="both"):
+            sense = {"prompt": prompt, "features": json.dumps({"auxiliary": auxiliary})}
+            forms = json.dumps({"auxiliary": dictionary})
+            return semantics.auxiliary_label({"lemma": lemma, "forms_json": forms}, sense)
+
+        self.assertEqual(
+            label("bruciare", "to burn", "avere"),
+            "avere when someone does it, essere when it happens by itself",
+        )
+        self.assertEqual(label("salire", "to go up", "essere"), "essere with no object, avere with an object")
+        self.assertEqual(label("piovere", "to rain", "essere"), "essere or avere")
+        self.assertEqual(label("continuare", "to continue", "avere"), "avere for people, essere for things")
+        self.assertEqual(label("crescere", "to grow up", "essere"), "essere")  # avere: to raise
+        self.assertEqual(label("passare", "to spend (time)", "avere"), "avere")  # another meaning
+        self.assertIsNone(label("competere", "to compete", "", "-"))
