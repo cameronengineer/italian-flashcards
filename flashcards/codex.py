@@ -92,7 +92,8 @@ def logged_in() -> bool:
 def image_prompt(italian: str, meaning: str, pos: str | None, hint: str | None = None) -> str:
     """What Codex is asked to draw: the English meaning, narrowed by the card's hint
     (iron: metal; second: unit of time). Italian words that look English or have
-    other meanings (il water, la spina) must not decide the picture."""
+    other meanings (il water, la spina) must not decide the picture, nor the hint's
+    own words (language: specific tongue)."""
     style = STYLE
     if pos == "num":
         subject = f"the number {meaning}"
@@ -110,9 +111,10 @@ def image_prompt(italian: str, meaning: str, pos: str | None, hint: str | None =
         word = {"meaning": meaning, "hint": hint, "italian": italian, "pos": pos}
         data = json.dumps({k: v for k, v in word.items() if v}, ensure_ascii=False)
         subject = (
-            f"the English meaning in this JSON data: {data}. Draw that meaning only"
-            f"{', in the sense the hint gives' if hint else ''}. The Italian word is there for reference: "
-            "never read it as an English word it looks like, and ignore any other meanings it has"
+            f"the English meaning in this JSON data: {data}. Draw that meaning only. "
+            + ("The hint only tells which sense of it is meant: don't draw the hint. " if hint else "")
+            + "The Italian word is there for reference: never read it as an English word it looks like, "
+            "and ignore any other meanings it has"
         )
         if pos in ("conj", "prep", "pron", "article", "adv", "intj", "phrase"):
             subject += " (an abstract idea: show a simple scene or symbol that suggests it)"
