@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import quality
 
@@ -62,17 +62,17 @@ def language_direction_warning(italian, english):
 
 
 def audit_coverage(conn):
-    audits = {r["natural_key"]: r for r in conn.execute("SELECT * FROM audits WHERE direction='note'")}
-    result = {"publishable": 0, "audited": 0, "unaudited": 0, "pass": 0, "warn": 0, "fail": 0}
-    for row in conn.execute("SELECT key,fields_json FROM v4_notes WHERE ready=1"):
+    """How many published cards the audit has reviewed as they read now, under the
+    current rules, and how those reviews ended. A card in several decks is reviewed
+    once and counts in each. Practice-mistake cards have no word and no audit."""
+    result = Counter(publishable=0, audited=0, unaudited=0)
+    for row in conn.execute("SELECT fields_json FROM v4_notes WHERE ready=1 AND lexeme_id IS NOT NULL"):
+        outcome = quality.audit_outcome(conn, json.loads(row["fields_json"]))
         result["publishable"] += 1
-        audit = audits.get(row["key"])
-        if audit and audit["card_hash"] == quality.note_hash(json.loads(row["fields_json"])):
-            result["audited"] += 1
-            result[audit["verdict"]] += 1
-        else:
-            result["unaudited"] += 1
-    return result
+        result["audited" if outcome else "unaudited"] += 1
+        if outcome:
+            result[outcome] += 1
+    return dict(result)
 
 
 def grammar_holds(conn):

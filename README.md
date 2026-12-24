@@ -212,15 +212,18 @@ Claude allowance, and the two can't run at the same time.
 4. **Apply:** approved corrections are stored with the word, so they fix every
    card built from it in every deck, and the corrected cards are reviewed
    again. The next `./run.sh` puts them into Anki.
+5. **Warning boxes** are checked apart, 50 lines to a call: a warning that is
+   wrong or pointless is taken off. A changed box doesn't send its card back
+   through the levels above.
 
 Nothing waits for you. A problem still open after the last round leaves the card
 as it is and is listed by `./run.sh review`. Fields you marked `human` in
 `lexicon/lexemes.jsonl` are never changed. The same card in several decks is
-reviewed once, and only again when its content changes. At Claude's usage limit
-it stops; run it again to carry on. Each run writes a CSV of every problem,
+reviewed once, and only again when its content changes or the audit's rules do
+(`AUDIT_RULES_VERSION` in `tasks.py`). At Claude's usage limit it stops; run it again to carry on. Each run writes a CSV of every problem,
 decision and correction to `audit_reports/`. The levels' models can be set
 separately in `[ai.task_models]` (`audit_meaning`, `audit_italian`, `audit_fix`,
-`audit_check`).
+`audit_check`, `audit_warnings`).
 
 ### First time
 
@@ -298,8 +301,10 @@ periodically while waiting, and carries on by itself. Answers are
 schema- and ID-checked before they're applied. Valid independent members of a
 partly invalid response are saved; only invalid or missing members retry, with
 the previous validation error included as feedback. Database writes remain
-transactional. Jobs remember a fingerprint of their inputs, so finished work
-never runs twice unless its inputs change. Failed jobs retry individually after
+transactional. Jobs remember a fingerprint of the inputs their answer depends on
+(`depends_on` in `queue.py`), so finished work is asked again only when one of
+those changes: a word's dictionary meanings, or a list's own English for it.
+Correcting a word, or adding a film or list that uses it, reopens nothing. Failed jobs retry individually after
 a five-minute cooldown, up to three attempts. The normal run waits for due
 retries; restarting also releases cooldowns left by the previous run. Exhausted
 jobs are reported and can be retried on a new run. Human edits always win.
@@ -455,7 +460,7 @@ time needed to learn and retain the material.
 | `card_knowledge` | what you know, per card and direction (from Anki) |
 | `identity`, `retirements`, `sync_runs` | notes sent to Anki, notes marked to leave it, sync history |
 | `form_exclusions`, `film_glosses`, `film_lines`, `cue_fixes` | reasoned verb exclusions, word-for-word film lines, whether each film line is sound Italian (a broken one is never shown), rewritten prompts |
-| `audits`, `audit_reviews` | the latest audit verdict per note; each card content reviewed, with its problems, decisions and changes |
+| `audit_reviews` | each card content the audit reviewed: how it ended, its problems, decisions and changes (`audits` holds older verdicts and is no longer used) |
 | `asset_manifest`, `metadata` | media checksums, checkpoints |
 
 The schema is written out once in `flashcards/db.py`.

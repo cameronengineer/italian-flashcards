@@ -8,9 +8,24 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from flashcards import ai, card_audit, italian, lexicon, notes, overrides, queue, reconcile, semantics, tasks
+from flashcards import (
+    ai,
+    card_audit,
+    confusables,
+    content_review,
+    italian,
+    lexicon,
+    notes,
+    overrides,
+    quality,
+    queue,
+    reconcile,
+    semantics,
+    tasks,
+)
 from flashcards.card_audit import Card, Group, Unit
 from flashcards.commands import audit
+from flashcards.tasks import AUDIT_MEANING
 from flashcards.validation import validate
 from .support import database, desired, lexeme
 
@@ -171,14 +186,12 @@ class CardAuditTests(unittest.TestCase):
         )
         outcomes = card_audit.card_outcomes(unit, result)
         self.assertEqual(outcomes["c1"][0], "fixed")
-        card_audit.record(self.conn, unit, result, outcomes, "opus")
+        card_audit.record(self.conn, unit, result, outcomes)
         self.assertEqual(
             self.conn.execute("SELECT outcome FROM audit_reviews WHERE card_hash='h1'").fetchone()[0], "fixed"
         )
-        self.assertEqual(
-            self.conn.execute("SELECT verdict FROM audits WHERE natural_key='vocab:x:0'").fetchone()[0],
-            "warn",
-        )
+        # The old table of verdicts is kept, but audit_reviews is the one record.
+        self.assertEqual(self.conn.execute("SELECT count(*) FROM audits").fetchone()[0], 0)
 
     def test_rejected_changes_go_back_to_the_fixer_with_the_checkers_reasons(self):
         ai = FakeAI(
@@ -193,9 +206,10 @@ class CardAuditTests(unittest.TestCase):
         self.assertIn("Too formal; say house.", second_fix.prompt)
 
     def test_a_wrong_report_is_dismissed_and_an_unfixable_one_stays_a_doubt(self):
-        for verdict, outcome, recorded in (
-            ("not_a_problem", "dismissed", "pass"),
-            ("cannot_fix", "unresolved", "fail"),
+        for verdict, outcome in (
+            ("not_a_problem", "dismissed"),
+            ("cannot_fix", "unresolved"),
+            ("fix", "unresolved"),  # called a real problem, but nothing was changed
         ):
             with self.subTest(verdict=verdict):
                 unit = self.unit()
@@ -208,13 +222,92 @@ class CardAuditTests(unittest.TestCase):
                 result = card_audit.review_unit(ai, unit)
                 outcomes = card_audit.card_outcomes(unit, result)
                 self.assertEqual(outcomes["c1"][0], outcome)
-                card_audit.record(self.conn, unit, result, outcomes, "opus")
+                card_audit.record(self.conn, unit, result, outcomes)
                 self.assertEqual(
-                    self.conn.execute("SELECT verdict FROM audits WHERE natural_key='vocab:x:0'").fetchone()[
-                        0
-                    ],
-                    recorded,
+                    tuple(self.conn.execute("SELECT outcome, changes FROM audit_reviews").fetchone()),
+                    (outcome, None),
                 )
+
+    def test_a_card_that_reads_the_same_after_its_fix_is_not_called_fixed(self):
+        """The report was about the word's hint, which its noun phrase doesn't show;
+        or the change went elsewhere and the card still shows the problem."""
+        fields = desired(self.conn)
+        h = quality.note_hash(fields)
+        for reported, outcome in (("hint", "unchanged"), ("english", "unresolved")):
+            with self.subTest(reported=reported):
+                unit = Unit([Group("x", {"lemma": "casa"}, [card(h)]), Group("y", {}, [card("h2", "y")])])
+                result = card_audit.UnitResult(
+                    problems=[card_audit.Problem("c1", reported, "Wrong.", 3, "reviewer")],
+                    decisions={0: {"verdict": "fix", "reason": "", "ok": True}},
+                    changes=[
+                        {"word": "w1", "change": "hint", "tense": "", "subject": "", "value": "building"},
+                        {"word": "w2", "change": "hint", "tense": "", "subject": "", "value": "other word"},
+                    ],
+                )
+                outcomes = card_audit.card_outcomes(unit, result)
+                self.assertEqual(outcomes["c1"][0], "fixed")
+                card_audit.record(self.conn, unit, result, outcomes)
+                rep = card_audit.PassReport(rows=[(unit.cards["c1"], *outcomes["c1"], [])])
+                rep.outcomes["fixed"] = 1
+                rep.settle(card_audit.settle_fixes(self.conn))
+                self.assertEqual(
+                    ({k: v for k, v in rep.outcomes.items() if v}, rep.rows[0][1]), ({outcome: 1}, outcome)
+                )
+                row = self.conn.execute(
+                    "SELECT outcome, changes FROM audit_reviews WHERE card_hash=?", (h,)
+                ).fetchone()
+                self.assertEqual(row["outcome"], outcome)
+                self.assertEqual([c["value"] for c in json.loads(row["changes"])], ["building"])
+                self.assertEqual(card_audit.fixes_so_far(self.conn, "x"), 1)
+                self.assertEqual(card_audit.settle_fixes(self.conn), {})
+        self.assertEqual(content_review.audit_coverage(self.conn)["unresolved"], 1)
+        fields["English"] = "home"
+        self.conn.execute("UPDATE v4_notes SET fields_json=?", (json.dumps(fields),))
+        self.assertEqual(
+            content_review.audit_coverage(self.conn), {"publishable": 1, "audited": 0, "unaudited": 1}
+        )
+
+    def test_a_raised_rules_version_asks_claude_again(self):
+        unit = self.unit()
+        today = AUDIT_MEANING.task(unit.payload())
+        self.assertEqual(set(unit.payload()), {"words", "cards"})  # version 1's cached answers still count
+        with patch.object(card_audit, "AUDIT_RULES_VERSION", "2"):
+            raised = AUDIT_MEANING.task(unit.payload())
+        self.assertNotEqual(raised.cache_key(), today.cache_key())
+
+    def test_each_warning_is_checked_once_and_a_pointless_one_goes(self):
+        fields = desired(self.conn)
+        boxes = {
+            "x": {
+                "same": [("casa", "form of casare (to 'x')")],
+                "lookalike": [("cassa", "till"), ("caso", "case")],
+            }
+        }
+        fields["Caution"] = confusables.box_html(boxes["x"])
+        before = quality.note_hash(fields)
+        for key in ("vocab:x:0", "vocab:x:0@other"):
+            self.conn.execute(
+                "INSERT OR REPLACE INTO v4_notes(key,lexeme_id,card_type,deck,fields_json,fields_hash,tags,sort_order,ready) "
+                "VALUES(?,'x','vocab','D',?,'h','',1,1)",
+                (key, json.dumps(fields)),
+            )
+        lines = [w.other for w in card_audit.load_warnings(self.conn)]
+        self.assertEqual(lines, ["casa = form of casare (to 'x')", "cassa = till", "caso = case"])
+        verdicts = [{"id": f"n{i}", "keep": i != 2, "reason": "" if i != 2 else "No."} for i in (1, 2, 3)]
+        ai = FakeAI(audit_warnings=[{"warnings": verdicts}])
+        rep = card_audit.check_warnings(self.conn, ai, workers=1)
+        self.assertEqual((rep.checked, [w.other for w, _why in rep.dropped]), (3, ["cassa = till"]))
+        self.assertEqual(
+            overrides.kept_warnings(self.conn, boxes),
+            {"x": {"same": boxes["x"]["same"], "lookalike": [("caso", "case")]}},
+        )
+        self.assertEqual(card_audit.fixes_so_far(self.conn, "x"), 0)  # not a change to the word
+        # Nothing is asked twice, and only a new line is asked when the box changes.
+        self.assertEqual(card_audit.check_warnings(self.conn, ai, workers=1).checked, 0)
+        fields["Caution"] = confusables.box_html({"lookalike": [("caso", "case"), ("cosa", "thing")]})
+        self.conn.execute("UPDATE v4_notes SET fields_json=?", (json.dumps(fields),))
+        self.assertEqual([w.other for w in card_audit.load_warnings(self.conn)], ["cosa = thing"])
+        self.assertEqual(quality.note_hash(fields), before)  # its card isn't reviewed again for it
 
     def test_a_good_card_costs_two_reviews_and_nothing_more(self):
         ai = FakeAI(audit_meaning=[OK], audit_italian=[OK])

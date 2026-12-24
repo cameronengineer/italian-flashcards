@@ -85,9 +85,28 @@ class FingerprintTests(unittest.TestCase):
     def fingerprint(self):
         from flashcards import queue
 
-        return queue._fingerprint(
-            "phrase_enrich", {"id": "x", "italian": "come stai?", "dictionary_version": "d1"}
-        )
+        return queue._fingerprint("lexeme_enrich", self.payload())
+
+    def payload(self, **changed):
+        """A word as Claude is asked about it: one dictionary meaning, one list's gloss."""
+        return {
+            "id": "x",
+            "italian": "la casa",
+            "gender": "feminine",
+            "plural": "case",
+            "forms": {"noun_forms": []},
+            "meaning_evidence": {
+                "candidates": [
+                    {"source_id": "m1", "glosses": ["house"], "tags": ["feminine"]},
+                    {"source_id": "m2", "glosses": ["home"], "context": {}},
+                ]
+            },
+            "_meaning_ids": {"m1": "dictionary:a", "m2": "source:b"},
+            "list_glosses": ["home"],
+            "contexts": ["Vado a casa."],
+            "dictionary_version": "d1",
+            **changed,
+        }
 
     def test_rewording_the_prompt_or_schema_does_not_reopen_jobs(self):
         from dataclasses import replace
@@ -96,9 +115,9 @@ class FingerprintTests(unittest.TestCase):
         from flashcards import queue
 
         before = self.fingerprint()
-        kind = queue.KINDS["phrase_enrich"]
+        kind = queue.KINDS["lexeme_enrich"]
         reworded = replace(kind.task, instruction="Something else entirely.", rules=("new rule",), schema={})
-        with patch.dict(queue.KINDS, {"phrase_enrich": replace(kind, task=reworded)}):
+        with patch.dict(queue.KINDS, {"lexeme_enrich": replace(kind, task=reworded)}):
             self.assertEqual(self.fingerprint(), before)
 
     def test_kind_version_task_version_and_inputs_do(self):
@@ -108,23 +127,67 @@ class FingerprintTests(unittest.TestCase):
         from flashcards import queue
 
         before = self.fingerprint()
-        kind = queue.KINDS["phrase_enrich"]
-        with patch.dict(queue.KINDS, {"phrase_enrich": replace(kind, version=2)}):
+        kind = queue.KINDS["lexeme_enrich"]
+        with patch.dict(queue.KINDS, {"lexeme_enrich": replace(kind, version=2)}):
             self.assertNotEqual(self.fingerprint(), before)
         bumped = replace(queue.settings, ai=replace(queue.settings.ai, task_version="next"))
         with patch.object(queue, "settings", bumped):
             self.assertNotEqual(self.fingerprint(), before)
-        self.assertNotEqual(queue._fingerprint("phrase_enrich", {"id": "x", "italian": "come va?"}), before)
+        evidence = {"candidates": [{"source_id": "m1", "glosses": ["house", "household"]}]}
+        new_meaning = self.payload(meaning_evidence=evidence)
+        self.assertNotEqual(queue._fingerprint("lexeme_enrich", new_meaning), before)
 
-    def test_dictionary_rebuild_alone_does_not(self):
+    def test_corrections_and_other_lists_do_not(self):
         from flashcards import queue
 
-        self.assertEqual(
-            queue._fingerprint(
-                "phrase_enrich", {"id": "x", "italian": "come stai?", "dictionary_version": "d2"}
+        film = {
+            "candidates": [
+                {"source_id": "m1", "glosses": ["house"], "tags": ["feminine"]},
+                {"source_id": "m2", "glosses": ["home"], "context": {}},
+                {"source_id": "m3", "glosses": ["household"], "context": {"example": "La casa!"}},
+            ]
+        }
+        for changed in (
+            {"italian": "le case"},
+            {"gender": "both"},
+            {"plural": None},
+            {"forms": {"noun_forms": [1]}},
+            {"etymology": "From Latin."},
+            {"contexts": ["Vado a casa.", "La casa!"], "also_listed_as": ["verb"]},
+            {"list_glosses": ["home", "household"], "meaning_evidence": film},
+            {"dictionary_version": "d2"},
+        ):
+            with self.subTest(changed=changed):
+                payload = self.payload(**changed)
+                self.assertEqual(queue._fingerprint("lexeme_enrich", payload), self.fingerprint())
+
+    def test_only_what_decides_an_answer_counts(self):
+        from flashcards import queue
+
+        verb = {
+            "id": "v",
+            "meaning": "to go",
+            "source_id": "s",
+            "usage": {"auxiliary": "avere", "persons": []},
+            "forms": {"presente": {"io": "vado", "tu": "vai"}},
+        }
+        noun = {"id": "n", "italian": "il saldo", "plural": "i saldi", "english": "balance", "note": "x"}
+        fact = {"id": "casa", "italian": "la casa", "meaning": "house", "fact": "From Latin."}
+        for kind, payload, same, other in (
+            ("verb_prompts", verb, {"usage": {"auxiliary": "essere", "persons": []}}, {"meaning": "to walk"}),
+            (
+                "verb_prompts",
+                verb,
+                {"forms": {"presente": {"io": "vo", "tu": "vai"}}},
+                {"forms": {"presente": {"io": "vado"}}},
             ),
-            self.fingerprint(),
-        )
+            ("noun_number", noun, {"plural": "saldi", "note": ""}, {"english": "sale"}),
+            ("fact_check", fact, {"italian": "casa", "meaning": "home"}, {"fact": "From Greek."}),
+        ):
+            with self.subTest(kind=kind):
+                before = queue._fingerprint(kind, payload)
+                self.assertEqual(queue._fingerprint(kind, {**payload, **same}), before)
+                self.assertNotEqual(queue._fingerprint(kind, {**payload, **other}), before)
 
 
 if __name__ == "__main__":

@@ -84,7 +84,8 @@ FACT_KINDS = ("etymology", "english_link", "false_friend", "culture", "usage")
 
 # ── Quality ────────────────────────────────────────────────────────────────
 
-#: Bump when the audit rules below get stricter: every card is then reviewed again.
+#: Bump when the audit rules below get stricter: every card is then reviewed again,
+#: with new answers (the version is part of the question: card_audit.rules_mark).
 #: (A rule that only stops false alarms needs no bump: cards that passed still pass.)
 AUDIT_RULES_VERSION = "1"
 
@@ -271,6 +272,30 @@ AUDIT_CHECK = TaskSpec(
                 "type": "array",
                 "items": _obj({"problem": {"type": "integer", "minimum": 0}, "ok": _BOOL, "reason": _STR}),
             },
+        }
+    ),
+)
+
+AUDIT_WARNINGS = TaskSpec(
+    name="audit_warnings",
+    instruction="The answer side of an Italian flashcard (italian = english) can warn about another "
+    "Italian word that is easy to mix up with it. A script wrote these warnings: decide for each "
+    "whether it helps the learner. Return one entry per input id.",
+    rules=(
+        "keep: true when a learner could mix the two up, because they are spelled the same with "
+        "another meaning or look or sound nearly the same, and the warning is right. When in doubt, "
+        "keep it.",
+        "keep: false when the warning is wrong (no such Italian word or form, or not what it means) "
+        "or pointless: both mean the same here, or are one word in two uses, so there is nothing to "
+        "mix up.",
+        "reason: when keep is false, one short sentence saying why; otherwise empty.",
+    ),
+    schema=_obj(
+        {
+            "warnings": {
+                "type": "array",
+                "items": _obj({"id": _STR, "keep": _BOOL, "reason": _STR}),
+            }
         }
     ),
 )
