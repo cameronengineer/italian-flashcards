@@ -415,6 +415,7 @@ def sync(conn: sqlite3.Connection) -> dict:
                 "lists": removed,
                 "cards": _retire_removed_lists(conn, removed),
             }
+        _forget_returned_words(conn)
         # Repaired targets keep their status: new roots are verified by Claude
         # like any other, and correct existing roots must not be demoted.
         overrides.apply(conn)
@@ -472,6 +473,21 @@ def sync_if_changed(conn: sqlite3.Connection) -> dict | None:
     return stats
 
 
+#: How _retire_removed_lists words its reason, before the names of the lists.
+LIST_REMOVED = "list removed from lists.toml: "
+
+
+def _forget_returned_words(conn: sqlite3.Connection) -> None:
+    """A word that is back in a list no longer leaves Anki because its old list
+    went: the old reason would delete its note, with its study history, the next
+    time the note is not wanted for a moment."""
+    conn.execute(
+        "DELETE FROM retirements WHERE substr(reason, 1, ?) = ? "
+        "AND EXISTS (SELECT 1 FROM list_items WHERE instr(retirements.key, ':' || lexeme_id) > 0)",
+        (len(LIST_REMOVED), LIST_REMOVED),
+    )
+
+
 def _retire_removed_lists(conn: sqlite3.Connection, removed: list[str]) -> int:
     """Mark the Anki notes of removed lists for retirement; returns how many.
 
@@ -479,7 +495,7 @@ def _retire_removed_lists(conn: sqlite3.Connection, removed: list[str]) -> int:
     obsolete notes after re-checking each, including studied notes. Generated
     content and media stay.
     """
-    reason = "list removed from lists.toml: " + ", ".join(removed)
+    reason = LIST_REMOVED + ", ".join(removed)
     still = {r[0] for r in conn.execute("SELECT DISTINCT lexeme_id FROM list_items")}
     keys = [
         key

@@ -142,3 +142,9 @@ class RemovedListTests(unittest.TestCase):
         keys = {r[0] for r in c.execute("SELECT key FROM retirements")}
         self.assertEqual(keys, {"vocab:gone:0", "form:gone:presente:io"})
         self.assertEqual(n, 2)
+        c.execute(
+            "INSERT INTO list_items(list_id,lexeme_id,rank,raw,hint) VALUES('test','gone',2,'zitto','')"
+        )
+        c.execute("INSERT INTO retirements(key,reason) VALUES('vocab:kept:0','my own reason')")
+        lexicon._forget_returned_words(c)  # zitto is back in a list
+        self.assertEqual([r[0] for r in c.execute("SELECT key FROM retirements")], ["vocab:kept:0"])
