@@ -33,7 +33,7 @@ from contextlib import closing
 from functools import lru_cache
 from typing import Iterator
 
-from .italian import normalise_spelling, plain
+from .italian import normalise_spelling, plain, plain_infinitives, with_clitics
 from .paths import DATA_DIR
 
 KAIKKI_URL = "https://kaikki.org/dictionary/Italian/kaikki.org-dictionary-Italian.jsonl"
@@ -509,6 +509,12 @@ def verb_info(entry: dict) -> dict:
             if not person:
                 continue
         out["forms"].setdefault(tense, {}).setdefault(person, form)
+    if not out["forms"]:
+        # "compound of the infinitive dire with ne": conjugated as dire is.
+        for infinitive in plain_infinitives(word):
+            for info in map(verb_info, entries(infinitive, "verb")):
+                if info["forms"]:
+                    return with_clitics(info, infinitive, word)
     return out
 
 

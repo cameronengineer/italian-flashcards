@@ -32,15 +32,19 @@ from collections import defaultdict
 from .cards import FACT_TITLES, labels, labels_html
 from .facts import normalise as fact_key
 from .italian import (
+    PERSONS,
+    adjective_forms,
     articulated_phrase,
     cognate,
     conjugation_class,
+    contracted,
     definite_article,
     demonstrative_phrase,
     gives_away,
     indefinite_article,
     irregularities,
     plain_participle,
+    plural_display,
     possessive_phrase,
     with_article,
 )
@@ -659,21 +663,24 @@ class _Builder:
                 return f"{_GENDER.get(gender or '', '')} plural".strip(), ""
             if lx["card_number"] == "singular":  # no plural taught
                 return " · ".join(p for p in parts if p), ""
+            if not variant and lx["plural"] and sense:
+                # No English plural (la poesia = poetry), or a noun for men and women:
+                # i/le clienti, i turisti / le turiste; one in -o is the men's (gli indios).
+                variant = semantics.phrase_variant(lx, sense, plural=True)
+                if variant and lx["gender"] == "both" and not lx["lemma"].endswith("o"):
+                    variant = (semantics.features(sense).get("plural") or lx["plural"], "both", "")
             if variant:
                 word, gender, _english = variant
-                parts.append("plural: " + with_article(definite_article(word, gender, True), word))
+                parts.append("plural: " + plural_display(word, gender))
             return " · ".join(p for p in parts if p), ""
-        if lx["pos"] == "adj" and lx["forms_json"]:
-            f = json.loads(lx["forms_json"])
+        if lx["pos"] == "adj":
+            f = json.loads(lx["forms_json"] or "{}") or adjective_forms(lx["lemma"])
             forms = [f.get(k) for k in ("ms", "fs", "mp", "fp")]
             return "", " · ".join(dict.fromkeys(x for x in forms if x))
         if lx["pos"] == "verb" and lx["forms_json"]:
             info = json.loads(lx["forms_json"])
-            # The auxiliary of the meaning taught (ho preso, sono tornato), as in the
-            # passato prossimo cards; the dictionary's covers every meaning.
             sense = semantics.primary(self.conn, lx["id"])
-            aux = semantics.usage(lx, sense).get("auxiliary") or info.get("auxiliary")
-            aux = {"both": "avere / essere", "-": None}.get(aux, aux)
+            aux = semantics.auxiliary_label(lx, sense)
             memorise = irregularities(lx["lemma"], info)
             parts = [
                 f"auxiliary: {aux}" if aux else None,
@@ -684,10 +691,12 @@ class _Builder:
                 "reflexive" if info.get("reflexive") else None,
             ]
             pres = info.get("forms", {}).get("presente", {})
+            # Only the persons the meaning has: avviene, avvengono.
+            persons = semantics.usage(lx, sense).get("persons")
             forms = " · ".join(
-                pres[p].replace("ci è", "c'è")
-                for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
-                if p in pres
+                contracted(lx["lemma"], pres[p])
+                for p in PERSONS
+                if pres.get(p, "").strip("-—") and semantics.person_allowed(persons, p)
             )
             return " · ".join(p for p in parts if p), (
                 f"presente: {forms}" if forms and {"irregular", "-isc- verb"} & set(memorise) else ""
