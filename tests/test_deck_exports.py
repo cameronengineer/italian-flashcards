@@ -32,6 +32,18 @@ class DeckExportTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         return c, root, audio
 
+    def test_a_tense_that_starts_being_learnt_leaves_no_old_file(self):
+        c, root, _audio = self.fixture()
+        c.execute("UPDATE v4_notes SET deck='Cam''s Decks - Italiano Verbi Presente', tags='fc::dormant'")
+        share.export_decks(c)
+        c.execute("UPDATE v4_notes SET tags=''")
+        self.assertEqual(share.export_decks(c)["archived"], 1)
+        self.assertEqual(
+            [p.name for p in (root / "decks").glob("*.apkg")], ["italian_verbs_learning_presente.apkg"]
+        )
+        self.assertEqual(len(list((root / "decks" / "archive").iterdir())), 1)
+        self.assertEqual(share.export_decks(c)["archived"], 0)
+
     def test_packages_include_content_media_and_dormancy_and_are_stable(self):
         c, root, audio = self.fixture()
         c.execute(

@@ -243,9 +243,9 @@ def export_decks(conn) -> dict:
         }
         result["written"].append(out)
     # Archive obsolete generated packages, preserving all their embedded media.
+    # That includes the old file of a deck whose file name changed (a dormant
+    # tense that is now learnt): the website would publish it as a current deck.
     for name, previous in manifest.items():
-        if name in by_deck:
-            continue
         filename = (
             previous.get("filename", f"{slugify(name)}.apkg")
             if isinstance(previous, dict)
@@ -255,7 +255,7 @@ def export_decks(conn) -> dict:
             continue
         old = DECKS_DIR / filename
         if any(entry.get("filename") == filename for entry in current.values()):
-            continue  # the same file now belongs to a renamed deck
+            continue  # still in use, perhaps by a renamed deck
         if old.exists():
             archive = DECKS_DIR / "archive"
             archive.mkdir(exist_ok=True)

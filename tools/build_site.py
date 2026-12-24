@@ -16,8 +16,11 @@ Writes
 Each public deck is the original package with
 
 * the ``Tutto bene`` tag removed (that list is gone and never published),
-* dormant verb decks un-suspended (their files are named ``…_more_tenses_…``;
-  deck names are flat, "Cam's Decks - Italiano Verbi <tense>", so need no renaming).
+* dormant verb decks un-suspended.
+
+Only the packages the last run wrote are published (``decks/.exports.json``), never
+another file left in ``decks/``. A tense the site lists as ``…_more_tenses_…`` keeps
+that file name, which the site and old links use, whether it is dormant or learnt.
 
 The film lists are examples-only since December 2026: they have no deck, so the
 site offers none, but their subtitle lines are published on purpose as examples
@@ -306,6 +309,27 @@ def _preview(path: Path, stem: str | None = None) -> dict:
     return out
 
 
+def public_stem(stem: str) -> str:
+    """The name a deck is published under: the one the site already links to."""
+    listed = {s for _gid, _title, _blurb, items in GROUPS for s, _name, _desc in items}
+    more = stem.replace("_dormant_", "_more_tenses_").replace("_learning_", "_more_tenses_")
+    return more if more in listed or "_dormant_" in stem else stem
+
+
+def current_packages() -> list[Path]:
+    """The deck files the last run wrote; anything else in decks/ is out of date."""
+    try:
+        manifest = json.loads((DECKS_DIR / ".exports.json").read_text(encoding="utf-8"))
+    except OSError:
+        raise SystemExit("decks/.exports.json is missing: run ./run.sh first") from None
+    files = [DECKS_DIR / entry["filename"] for entry in manifest.values()]
+    if gone := sorted(f.name for f in files if not f.is_file()):
+        raise SystemExit(f"decks/ is missing {', '.join(gone)}: run ./run.sh first")
+    for old in sorted(set(DECKS_DIR.glob("*.apkg")) - set(files)):
+        print(f"  skip   {old.name} (not a current deck)")
+    return sorted(files)
+
+
 def coverage(stems) -> tuple[list[str], list[str]]:
     """(decks the page lists but decks/ doesn't have, decks built but not on the page)."""
     listed = {stem for _gid, _title, _blurb, items in GROUPS for stem, _name, _desc in items}
@@ -325,11 +349,13 @@ def main() -> int:
     print(f"Exporting decks to {DIST_DIR.relative_to(ROOT)}/ and page data to {EXPORT_DIR}/")
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     decks = {}
-    for src in sorted(DECKS_DIR.glob("*.apkg")):
+    for src in current_packages():
         if src.stem in PRIVATE_DECKS:
             print(f"  skip   {src.name} (private source)")
             continue
-        dst = DIST_DIR / src.name.replace("_dormant_", "_more_tenses_")
+        dst = DIST_DIR / f"{public_stem(src.stem)}.apkg"
+        if dst.stem in decks:
+            raise SystemExit(f"two decks would be published as {dst.name}")
         counts = _sanitise(src, dst)
         if counts["tutto_left"]:
             raise SystemExit(f"{dst.name}: Tutto bene tag left after sanitising")
@@ -341,6 +367,11 @@ def main() -> int:
         raise SystemExit(
             f"decks/ has no package for {', '.join(missing)}: run ./run.sh first, or take them out of GROUPS"
         )
+    # dist/decks/*.apkg is uploaded as it is: leave no deck there that is gone.
+    for old in DIST_DIR.glob("*.apkg"):
+        if old.stem not in decks:
+            old.unlink()
+            print(f"  remove {old.name} from dist/ (no longer published)")
     for stem in unlisted:
         print(f"  note   {stem} is built but not on the site (add it to GROUPS in tools/build_site.py)")
     public = {stem: DIST_DIR / info["file"] for stem, info in decks.items()}

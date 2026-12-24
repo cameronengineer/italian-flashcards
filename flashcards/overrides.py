@@ -51,30 +51,31 @@ def set_override(conn, lexeme_id, field, value, *, reason="JSONL edit", author="
         """INSERT INTO overrides(lexeme_id,field,value_json,author,reason) VALUES(?,?,?,?,?)
         ON CONFLICT(lexeme_id,field) DO UPDATE SET value_json=excluded.value_json,
         author=excluded.author,reason=excluded.reason,version=overrides.version+1,updated_at=CURRENT_TIMESTAMP
-        WHERE overrides.value_json != excluded.value_json""",
+        WHERE overrides.value_json != excluded.value_json
+        OR (excluded.author='human' AND overrides.author!='human')""",
         (lexeme_id, field, json.dumps(value, ensure_ascii=False), author, reason),
     )
     return cursor.rowcount > 0
 
 
-def stored_by_audit(conn, lexeme_id, field, value) -> bool:
-    """Whether a value read back from lexicon/lexemes.jsonl is just what the audit
-    stored: then it is not your edit, and stays the audit's to improve."""
+def stored_by(conn, lexeme_id, field, value) -> str | None:
+    """Who stored this very value for the field, or None if it is a new value.
+
+    The value is as read back from lexicon/lexemes.jsonl, which leaves out what
+    only matters while an edit is taken in (same_meaning, empty keys).
+    """
     row = conn.execute(
-        "SELECT value_json FROM overrides WHERE lexeme_id=? AND field=? AND author='audit'",
-        (lexeme_id, field),
+        "SELECT value_json, author FROM overrides WHERE lexeme_id=? AND field=?", (lexeme_id, field)
     ).fetchone()
     if not row:
-        return False
+        return None
     old = json.loads(row[0])
     if field == "fact":
-        return (old.get("text") or "") == ((value or {}).get("text") or "")
-    if field == "senses":
+        old, value = ([(f or {}).get(k) or None for k in ("text", "kind")] for f in (old, value))
+    elif field == "senses":
         keys = ("idx", "prompt", "hint", "register", "note", "also", "source_id", "features")
-        return [[s.get(k) or None for k in keys] for s in old] == [
-            [s.get(k) or None for k in keys] for s in value or []
-        ]
-    return (old or None) == (value or None)
+        old, value = ([[s.get(k) or None for k in keys] for s in v or []] for v in (old, value))
+    return row[1] if (old or None) == (value or None) else None
 
 
 def _normal(text):
