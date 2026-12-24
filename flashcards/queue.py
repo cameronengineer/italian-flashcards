@@ -33,7 +33,7 @@ from .assets import record
 from .ai import AI, AIUnavailable, AIResponseError, LimitReached, gate, limit_reached
 from .pool import STOP
 from .settings import settings
-from .facts import normalise as fact_key
+from .facts import normalise as fact_key, row_key as fact_row_key
 from .italian import definite_article, gives_away, with_article
 from .planning import CARD_ROOTS, study_order, full_form_verbs, verb_forms
 from .lexicon import film_examples, film_line_key, image_exists, tidy_line
@@ -406,10 +406,11 @@ def _plan_fact_checks(conn, p: "_Planning") -> None:
     # Every fact shown on a card is checked once (again whenever its text changes).
     min_confidence = settings.facts.min_confidence
     checks = {}
+    own = {r[0] for r in conn.execute("SELECT word FROM word_facts WHERE word IN (SELECT id FROM lexemes)")}
     for lx in conn.execute(
         "SELECT id, lemma, display FROM lexemes WHERE ignored IS NULL AND id IN (SELECT lexeme_id FROM list_items)"
     ).fetchall():
-        key = fact_key(lx["lemma"])
+        key = lx["id"] if lx["id"] in own else fact_key(lx["lemma"])
         if lx["id"] in selected and lx["id"] not in unsettled and key not in checks:
             checks[key] = lx
     for f in conn.execute(
@@ -713,7 +714,7 @@ def _apply_lexeme(conn, word, model):
         conn.execute(
             "INSERT OR REPLACE INTO word_facts(word,has_fact,kind,fact,confidence,model) VALUES(?,?,?,?,?,?)",
             (
-                fact_key(lx["lemma"]),
+                fact_row_key(conn, lx["id"], lx["lemma"]),
                 has,
                 f.get("kind") if has else None,
                 f.get("text") if has else None,
@@ -1239,7 +1240,7 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     with lock:
         lx = conn.execute("SELECT * FROM lexemes WHERE id = ?", (job["subject"],)).fetchone()
         sense = conn.execute(
-            "SELECT prompt FROM senses WHERE lexeme_id = ? AND active=1 ORDER BY idx", (job["subject"],)
+            "SELECT prompt, hint FROM senses WHERE lexeme_id = ? AND active=1 ORDER BY idx", (job["subject"],)
         ).fetchone()
         hint = conn.execute(
             "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL", (job["subject"],)
@@ -1247,14 +1248,15 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     if not lx:
         return False
     meaning = (sense[0] if sense else None) or (hint[0] if hint else None) or lx["lemma"]
-    dest = codex.generate(lx["image_key"] or lx["lemma"], lx["display"] or lx["lemma"], meaning, lx["pos"])
+    word = (lx["display"] or lx["lemma"], meaning, lx["pos"], sense["hint"] if sense else None)
+    dest = codex.generate(lx["image_key"] or lx["lemma"], *word)
     with lock:
         record(
             conn,
             dest,
             subject=lx["id"],
             kind="image",
-            spec={"prompt": codex.image_prompt(lx["display"] or lx["lemma"], meaning, lx["pos"])},
+            spec={"prompt": codex.image_prompt(*word)},
         )
         conn.commit()
     return True

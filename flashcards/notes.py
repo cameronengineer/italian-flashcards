@@ -44,7 +44,7 @@ from .italian import (
     possessive_phrase,
     with_article,
 )
-from .lexicon import film_examples, film_line_key, image_exists, tidy_line
+from .lexicon import film_examples, film_line_key, image_exists, shown_image, tidy_line
 from . import confusables, decks, overrides, quality, report, semantics
 from .db import transaction
 from .ownership import OWNER_TAG
@@ -400,6 +400,7 @@ class _Builder:
             for l in self.membership.get(lexeme_id, [])
         ]
         required = "required" in policies or (not policies and settings.images.required)
+        image_key = shown_image(self.conn, image_key)
         fields["Image"] = "" if policies and all(p == "disabled" for p in policies) else _img(image_key)
         fields["Recognition"] = "1" if recognition else ""
         fields["Production"] = "1" if production else ""

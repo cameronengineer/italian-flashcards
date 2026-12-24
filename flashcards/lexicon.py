@@ -75,7 +75,14 @@ KAIKKI_POS = {
 
 
 def lexeme_id(lemma: str, pos: str) -> str:
-    return md5_hex(f"lex::{lemma}::{pos}")
+    return md5_hex(own_image_key(lemma, pos))
+
+
+def own_image_key(lemma: str, pos: str) -> str:
+    """The ``image_key`` of a picture that is one word's alone (its file is named
+    after the lexeme id). Pictures are otherwise found by spelling, and a word can
+    share its spelling with another meaning (spesso: often / thick)."""
+    return f"lex::{lemma}::{pos}"
 
 
 # ── Reference data ─────────────────────────────────────────────────────────
@@ -109,6 +116,17 @@ def existing_image(*texts: str | None) -> str | None:
 
 def image_exists(key: str | None) -> bool:
     return bool(key) and existing_image(key) is not None
+
+
+def shown_image(conn: sqlite3.Connection, key: str | None) -> str | None:
+    """The picture a card shows: the word's own, or, while a replacement is still to
+    be drawn, the one it replaces. A card you already study neither waits for its
+    new picture nor drops out of the exported decks."""
+    row = conn.execute(
+        "SELECT j.value FROM metadata m, json_each(m.value) j WHERE m.key='replaced_images' AND j.key=?",
+        (key,),
+    ).fetchone()
+    return row[0] if row and not image_exists(key) else key
 
 
 # ── Resolution ─────────────────────────────────────────────────────────────
@@ -497,15 +515,36 @@ def _retire_removed_lists(conn: sqlite3.Connection, removed: list[str]) -> int:
 
 
 def _assign_images(conn: sqlite3.Connection) -> None:
-    """Reuse an existing image per root where one exists; never delete."""
+    """Reuse an existing image per root where one exists; never delete.
+
+    A picture belongs to one word. A new word spelled like another (spesso = thick,
+    where spesso = often already has the picture) gets an image key of its own, so
+    its own picture is drawn. A card's existing picture never changes here.
+    """
+    from .planning import CARD_ROOTS
+
+    rows = conn.execute(
+        f"SELECT id, lemma, pos, display, image_key, id IN ({CARD_ROOTS}) AS has_card FROM lexemes "
+        "ORDER BY has_card DESC, rowid"
+    ).fetchall()
+    owner: dict[str, str] = {}  # image key → the word it belongs to: one with a card first
+    for r in rows:
+        if image_exists(r["image_key"]):
+            owner.setdefault(r["image_key"], r["id"])
     have = 0
-    for r in conn.execute("SELECT id, lemma, display, image_key FROM lexemes").fetchall():
-        if r["image_key"] and image_exists(r["image_key"]):
-            have += 1
+    for r in rows:
+        key, own = r["image_key"], own_image_key(r["lemma"], r["pos"])
+        exists = image_exists(key)
+        # A word without a card gives up a picture that belongs to another word: when
+        # a list brings it a card later, it needs its own.
+        if key == own or (exists and (r["has_card"] or owner[key] == r["id"])):
+            have += exists
             continue
-        key = existing_image(r["display"], r["lemma"])
-        conn.execute("UPDATE lexemes SET image_key = ? WHERE id = ?", (key or r["lemma"], r["id"]))
-        have += bool(key)
+        key = existing_image(r["display"], r["lemma"]) or r["lemma"]
+        if owner.setdefault(key, r["id"]) != r["id"]:
+            key = own
+        conn.execute("UPDATE lexemes SET image_key = ? WHERE id = ?", (key, r["id"]))
+        have += image_exists(key)
     conn.commit()
     report.detail(f"  images: {have} roots reuse an existing image")
 
