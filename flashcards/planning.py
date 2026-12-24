@@ -3,8 +3,18 @@
 import json
 import sqlite3
 from .lists import load_plan
-from .italian import compound, progressive, strip_clitic
+from .italian import compound, pair_compound, pair_progressive, progressive, strip_clitic
 
+#: Words that get cards: those in a list that isn't ``examples_only``. The films
+#: are examples-only: their lines appear on other decks' cards, but they have no
+#: cards or deck of their own.
+CARD_ROOTS = (
+    "SELECT li.lexeme_id FROM list_items li JOIN lists l ON l.id = li.list_id "
+    "WHERE coalesce(json_extract(l.settings, '$.examples_only'), 0) = 0"
+)
+
+#: Verbs with no subject, so their participle never agrees.
+IMPERSONAL = {"bisognare", "piovere", "nevicare", "grandinare"}
 MODEL_VERBS = {"-are": "parlare", "-ere": "credere", "-ire": "dormire", "-ire (isc)": "finire"}
 
 
@@ -14,7 +24,10 @@ def study_order(conn: sqlite3.Connection, *, with_knowledge: bool = True) -> dic
     order = load_plan().list_order()
     pos_of = {lid: i for i, lid in enumerate(order)}
     out: dict[str, int] = {}
-    for r in conn.execute("SELECT list_id, lexeme_id, rank FROM list_items"):
+    for r in conn.execute(
+        "SELECT li.list_id, li.lexeme_id, li.rank FROM list_items li JOIN lists l ON l.id = li.list_id "
+        "WHERE coalesce(json_extract(l.settings, '$.examples_only'), 0) = 0"
+    ):
         p = pos_of.get(r["list_id"], len(order)) * 100_000 + r["rank"]
         if p < out.get(r["lexeme_id"], 1 << 60):
             out[r["lexeme_id"]] = p
@@ -90,7 +103,9 @@ def full_form_verbs(conn: sqlite3.Connection) -> set[str]:
     rows = conn.execute(
         """SELECT id, lemma, irregular, freq_rank FROM lexemes
            WHERE pos = 'verb' AND forms_json IS NOT NULL AND ignored IS NULL
-             AND (id IN (SELECT lexeme_id FROM list_items) OR lemma IN (?, ?, ?, ?))""",
+             AND (id IN ("""
+        + CARD_ROOTS
+        + """) OR lemma IN (?, ?, ?, ?))""",
         tuple(MODEL_VERBS.values()),
     ).fetchall()
     ranked = sorted((r for r in rows if r["freq_rank"]), key=lambda r: r["freq_rank"])[:top]
@@ -150,9 +165,10 @@ def form_is_learning(tense: str, person: str, policy: dict) -> bool:
 def form_deck(tense: str, person: str, policy: dict) -> str:
     from .grammar import TENSE_DISPLAY
 
-    folder = "Learning" if form_is_learning(tense, person, policy) else "Dormant"
+    # Learning or dormant is not part of the name: dormant cards are tagged
+    # fc::dormant and suspended (see form_is_learning).
     name = f"Imperativo con {person}" if tense == "imperativo" else TENSE_DISPLAY[tense]
-    return f"{policy['deck']}::{folder}::{name}"
+    return f"{policy['deck']} {name}"
 
 
 def verb_forms(lexeme: sqlite3.Row, sense=None) -> dict[str, dict[str, tuple[str, str]]]:
@@ -167,6 +183,7 @@ def verb_forms(lexeme: sqlite3.Row, sense=None) -> dict[str, dict[str, tuple[str
         "auxiliary"
     )  # unknown/dual auxiliaries need a sense-specific human choice
     pp = strip_clitic(info.get("past_participle") or "", reflexive)
+    lemma = lexeme["lemma"]
     ger = strip_clitic(info.get("gerund") or "", reflexive)
     out: dict[str, dict[str, tuple[str, str]]] = {}
     for tense in plan_tenses():
@@ -174,17 +191,20 @@ def verb_forms(lexeme: sqlite3.Row, sense=None) -> dict[str, dict[str, tuple[str
             out[tense] = {p: (f, f) for p, f in forms[tense].items()}
         elif tense == "passato_prossimo" and pp and aux in ("avere", "essere"):
             out[tense] = {
-                p: compound(aux, "presente", pp, p, reflexive)
+                p: pair_compound(lemma, aux, "presente", pp, p) or compound(aux, "presente", pp, p, reflexive)
                 for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
             }
         elif tense == "condizionale_passato" and pp and aux in ("avere", "essere"):
             out[tense] = {
-                p: compound(aux, "condizionale", pp, p, reflexive)
+                p: pair_compound(lemma, aux, "condizionale", pp, p)
+                or compound(aux, "condizionale", pp, p, reflexive)
                 for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
             }
         elif tense == "presente_progressivo" and ger:
             out[tense] = {
-                p: (progressive(ger, p, reflexive),) * 2
+                p: (pair_progressive(lemma, ger, p) or progressive(ger, p, reflexive),) * 2
                 for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
             }
+    if lemma in IMPERSONAL:  # è bisognato: nothing to agree with
+        out = {t: {p: (d.replace("/a", ""), a) for p, (d, a) in ps.items()} for t, ps in out.items()}
     return out

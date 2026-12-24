@@ -124,6 +124,35 @@ class DormancyTests(unittest.TestCase):
             reconcile._sync_dormancy(c, plan, {key: 10})
             self.assertEqual(calls.count("unsuspend"), 1)
 
+    def test_unsuspend_answering_null_still_activates_every_batch(self):
+        """AnkiConnect's unsuspend returns null even when it worked: the run used to
+        stop after the first 500 cards. The state read back is what counts."""
+        c = database(self)
+        lexeme(c, pos="verb")
+        key = "form:x:condizionale_presente:io"
+        desired(c, key=key)
+        c.execute("UPDATE v4_notes SET card_type='form',tags='fc::dormant'")
+        states = dict.fromkeys(range(1000, 1600), 2)
+
+        def invoke(action, **kw):
+            if action == "notesInfo":
+                return [{"noteId": 10, "cards": list(states), "tags": []}]
+            if action == "cardsInfo":
+                return [{"cardId": cid, "queue": states[cid]} for cid in kw["cards"]]
+            if action in {"suspend", "unsuspend"}:
+                states.update(dict.fromkeys(kw["cards"], -1 if action == "suspend" else 2))
+                return True if action == "suspend" else None
+            raise AssertionError(action)
+
+        with patch.object(reconcile, "invoke", side_effect=invoke):
+            reconcile._sync_dormancy(c, reconcile.Plan(profile="Test"), {key: 10})
+            self.assertTrue(all(q == -1 for q in states.values()))
+            c.execute("UPDATE v4_notes SET tags='verb-form'")
+            plan = reconcile.Plan(profile="Test")
+            reconcile._sync_dormancy(c, plan, {key: 10})
+        self.assertEqual(plan.resumed, 600)
+        self.assertTrue(all(q == 2 for q in states.values()))
+
     def test_dormant_notes_are_suspended(self):
         c = database(self)
         lexeme(c, pos="verb")
@@ -228,3 +257,145 @@ class DeckOrderTests(unittest.TestCase):
         self.assertEqual(
             {k: v[1] for k, v in after.items()}, {k: v[1] for k, v in before.items()}
         )  # the deck's order is unchanged
+
+
+class DeckNameTests(unittest.TestCase):
+    """Deck names are flat "Cam's Decks - Italiano <name>"; decks/ file names don't change."""
+
+    def test_every_deck_keeps_its_old_export_file_name(self):
+        from flashcards.decks import export_stem
+
+        dormant = {
+            "Condizionale Presente",
+            "Condizionale Passato",
+            "Imperativo con noi",
+            "Imperativo con voi",
+        }
+        expected = {
+            "Fluent Forever 625 Words": "italian_core_fluent_forever_625",
+            "Numeri": "italian_basics_numbers",
+            "CILS A1": "italian_cils_a1",
+            "CILS B2": "italian_cils_b2",
+            "Cognates": "italian_cognates",
+            "Frequency": "italian_frequency",
+            "Noun Phrases": "italian_noun_phrases",
+            "Mistakes": "italian_mistakes",
+            "Movies Le otto montagne": "italian_movies_le_otto_montagne",
+            "Movies Benvenuti al Sud": "italian_movies_benvenuti_al_sud",
+            "Verbi Presente": "italian_verbs_learning_presente",
+            "Verbi Presente Progressivo": "italian_verbs_learning_presente_progressivo",
+            "Verbi Imperativo con Lei": "italian_verbs_learning_imperativo_con_lei",
+            "Verbi Condizionale Presente": "italian_verbs_dormant_condizionale_presente",
+            "Verbi Imperativo con voi": "italian_verbs_dormant_imperativo_con_voi",
+        }
+        for name, stem in expected.items():
+            with self.subTest(name=name):
+                deck = "Cam's Decks - Italiano " + name
+                is_dormant = name.removeprefix("Verbi ") in dormant
+                self.assertEqual(export_stem(deck, dormant=is_dormant), stem)
+
+    def test_ownership_validity_and_deck_filters(self):
+        from flashcards import decks
+
+        self.assertTrue(decks.owned("Cam's Decks - Italiano CILS A1"))
+        self.assertFalse(decks.owned("ZCam's Decks - Old::Cam's Decks - Italiano Fluent Forever 625 Words"))
+        self.assertFalse(decks.owned("Italian::CILS::A1"))
+        self.assertTrue(decks.valid("Cam's Decks - Italiano Verbi Presente"))
+        self.assertFalse(decks.valid("Cam's Decks - Italiano Verbi::Presente"))
+        self.assertTrue(
+            decks.matches("Cam's Decks - Italiano Verbi Presente", "Cam's Decks - Italiano Verbi")
+        )
+        self.assertFalse(decks.matches("Cam's Decks - Italiano Verbiage", "Cam's Decks - Italiano Verbi"))
+
+    def test_lists_must_use_flat_names(self):
+        from flashcards import lists
+        from flashcards.domain import ListDef
+
+        bad = [
+            ListDef("x", "numbers", "X", "Italian::X", None),
+            ListDef("y", "numbers", "Y", "Cam's Decks - Italiano A::B", None),
+        ]
+        with patch.object(lists, "load_plan", return_value=lists.Plan()):
+            errors = lists.validate(bad)
+        self.assertEqual(len([e for e in errors if "flat name" in e]), 2)
+
+    def test_a_renamed_deck_keeps_its_file_and_it_is_not_archived(self):
+        c, root, _audio = DeckExportTests.fixture(self)
+        c.execute("UPDATE v4_notes SET deck='Cam''s Decks - Italiano CILS A1'")
+        decks_dir = root / "decks"
+        decks_dir.mkdir()
+        (decks_dir / "italian_cils_a1.apkg").write_bytes(b"old package")
+        (decks_dir / ".exports.json").write_text(
+            json.dumps({"Italian::CILS::A1": {"filename": "italian_cils_a1.apkg"}})
+        )
+        result = share.export_decks(c)
+        self.assertEqual([p.name for p in result["written"]], ["italian_cils_a1.apkg"])
+        self.assertEqual(result["archived"], 0)
+        self.assertNotEqual((decks_dir / "italian_cils_a1.apkg").read_bytes(), b"old package")
+        manifest = json.loads((decks_dir / ".exports.json").read_text())
+        self.assertEqual(list(manifest), ["Cam's Decks - Italiano CILS A1"])
+
+
+class DecksByPartOfSpeechTests(unittest.TestCase):
+    """The frequency list sends nouns, verbs and adjectives to their own decks."""
+
+    def test_a_list_routes_each_part_of_speech_to_its_deck(self):
+        from flashcards import notes, overrides
+
+        c = database(self)
+        lexeme(c, "n", lemma="casa")
+        lexeme(c, "a", pos="adv", lemma="presto")
+        c.execute(
+            "UPDATE lists SET settings=? WHERE id='test'",
+            (json.dumps({"decks_by_pos": {"noun": "Cam's Decks - Italiano Sostantivi"}}),),
+        )
+        c.execute("UPDATE lexemes SET in_kaikki=1")
+        overrides.save_senses(c, "n", [{"prompt": "house"}], "claude:test")
+        overrides.save_senses(c, "a", [{"prompt": "soon"}], "claude:test")
+        c.commit()
+        with patch.object(notes, "image_exists", return_value=True):
+            notes.build(c)
+        decks = dict(c.execute("SELECT lexeme_id, deck FROM v4_notes WHERE card_type='vocab'").fetchall())
+        self.assertEqual(
+            decks, {"n": "Cam's Decks - Italiano Sostantivi", "a": "Cam's Decks - Italiano Test"}
+        )
+
+    def test_the_mapping_must_use_flat_deck_names(self):
+        from flashcards import lists
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "lists.toml"
+            path.write_text(
+                '[[list]]\nid = "f"\nkind = "csv"\npath = "f.csv"\n'
+                'decks_by_pos = { noun = "Italian::Nouns" }\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "decks_by_pos"):
+                lists.load(path)
+
+    def test_new_decks_get_plain_export_names(self):
+        from flashcards.decks import export_stem
+
+        for name, stem in (
+            ("Sostantivi", "italian_sostantivi"),
+            ("Verbi Infinito", "italian_verbi_infinito"),
+            ("Aggettivi", "italian_aggettivi"),
+            ("Avverbi", "italian_avverbi"),
+        ):
+            self.assertEqual(export_stem("Cam's Decks - Italiano " + name), stem)
+
+    def test_cards_anki_did_not_move_are_counted_not_silent(self):
+        moves = [([1, 2], "Cam's Decks - Italiano Sostantivi")]
+
+        def anki(action, **kw):
+            self.assertEqual(action, "cardsInfo")
+            return [
+                {"cardId": 1, "deckName": "Cam's Decks - Italiano Sostantivi"},
+                {"cardId": 2, "deckName": "Cam's Decks - Italiano Frequency"},
+            ]
+
+        with patch.object(reconcile, "invoke", side_effect=anki):
+            self.assertEqual(reconcile._unmoved(moves), 1)
+        plan = reconcile.Plan(move=moves, unmoved=1)
+        self.assertIn("1 cards moved", plan.result())
+        self.assertIn("1 cards Anki did not move", plan.result())

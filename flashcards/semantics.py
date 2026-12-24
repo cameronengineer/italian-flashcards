@@ -149,7 +149,7 @@ def noun_variant(lx, sense, plural=False):
     if not plural:
         return (lx["lemma"], f.get("singular_gender") or lx["gender"], sense["prompt"])
     word = f.get("plural") or lx["plural"]
-    english = f.get("english_plural") or lx["english_plural"]
+    english = lx["english_plural"] or f.get("english_plural")  # the word's own is the corrected one
     gender = f.get("plural_gender")
     if not gender:
         matches = [v for v in variants if v.get("number") == "plural" and v.get("form") == word]
@@ -170,6 +170,28 @@ def noun_variant(lx, sense, plural=False):
     return (word, gender, english)
 
 
+def phrase_variant(lx, sense, plural=False):
+    """``noun_variant`` for a noun phrase, which needs less: the Italian only has
+    to be natural. A noun for either sex uses its masculine (il mio giudice), a
+    loanword keeps its form (i miei manager), and English without a plural of its
+    own repeats the word (nelle ricerche = in the research)."""
+    row = dict(lx)
+    either = "both" in (row["gender"], features(sense).get("singular_gender"))
+    if either:
+        row["gender"] = "masculine"
+        info = json.loads(row["forms_json"] or "{}")
+        row["forms_json"] = json.dumps(info | {"noun_forms": []})
+        row["plural"] = (row["plural"] or "").split(" / ")[0]
+    if plural:
+        row["plural"] = row["plural"] or row["lemma"]
+        row["english_plural"] = row["english_plural"] or sense["prompt"]
+    found = noun_variant(row, sense, plural)
+    if found and either:
+        gender = "masculine" if found[1] == "both" else found[1]
+        return (found[0].split(" / ")[0], gender, found[2])  # turisti / turiste
+    return found
+
+
 def note_hold(conn, key):
     """Reason a drill isn't published: it is removed from Anki automatically.
 
@@ -185,7 +207,7 @@ def note_hold(conn, key):
                 sense
                 and lx
                 and ":".join(parts[4:]) == form_suffix(sense).lstrip(":")
-                and not noun_variant(lx, sense, plural=True)
+                and not phrase_variant(lx, sense, plural=True)
             ):
                 return "Choose a meaning-specific plural and gender before publishing this drill"
         return None

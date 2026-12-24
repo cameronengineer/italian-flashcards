@@ -31,6 +31,8 @@ list = "numbers"
 list = "cils-b2"
 [[priority]]
 list = "frequency"
+[[priority]]
+list = "frequency-all"
 
 [conjugation]
 # Generate and retain all of these tenses, including those not currently studied.
@@ -38,14 +40,16 @@ tenses = [
   "presente", "passato_prossimo", "imperfetto", "futuro_semplice",
   "presente_progressivo", "imperativo", "condizionale_presente", "condizionale_passato",
 ]
-# These forms go into Learning subdecks. All other generated forms go into
-# Dormant subdecks, suspended until moved to Learning by this configuration.
-deck = "Italian::Verbs"
+# Each tense has its own deck: this name plus the tense ("Cam's Decks - Italiano
+# Verbi Presente"). The tenses below are studied; any generated form left out
+# would be dormant (tagged fc::dormant and suspended). All are studied: no
+# dormant cards.
+deck = "Cam's Decks - Italiano Verbi"
 learning_tenses = [
   "presente", "passato_prossimo", "futuro_semplice", "imperativo",
-  "imperfetto", "presente_progressivo",
+  "imperfetto", "presente_progressivo", "condizionale_presente", "condizionale_passato",
 ]
-learning_imperative_persons = ["Lei", "tu"]
+learning_imperative_persons = ["Lei", "tu", "noi", "voi"]
 # Full form cards (every person of every tense above) for irregular verbs plus
 # the N most frequent verbs; every other (regular) verb is covered by pattern
 # cards + its infinitive card. About 45 form cards per verb.

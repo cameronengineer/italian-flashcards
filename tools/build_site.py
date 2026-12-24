@@ -16,10 +16,12 @@ Writes
 Each public deck is the original package with
 
 * the ``Tutto bene`` tag removed (that list is gone and never published),
-* ``Dormant`` verb decks renamed ``More tenses`` and un-suspended.
+* dormant verb decks un-suspended (their files are named ``…_more_tenses_…``;
+  deck names are flat, "Cam's Decks - Italiano Verbi <tense>", so need no renaming).
 
-Film decks and film example lines are published on purpose; the ``Tutto bene``
-deck never is.
+The film lists are examples-only since December 2026: they have no deck, so the
+site offers none, but their subtitle lines are published on purpose as examples
+on other decks' cards. The ``Tutto bene`` deck is never published.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ PRIVATE_DECKS = {"italian_core_tutto_bene"}
 PRIVATE_TAGS = {"list::tutto-bene"}
 
 # Real cards shown on the page: (deck file stem, Italian field).
-SAMPLES = [('italian_cils_a1', 'il caffè'), ('italian_verbs_learning_presente', 'vedo'), ('italian_noun_phrases', 'il loro mondo'), ('italian_basics_numbers', 'undici'), ('italian_cils_a2', 'la fine'), ('italian_cils_b1', 'il passaggio'), ('italian_cils_b2', 'vestirsi'), ('italian_cognates', 'possibile'), ('italian_core_fluent_forever_625', 'il cane'), ('italian_frequency', 'la grazia'), ('italian_movies_benvenuti_al_sud', 'questo'), ('italian_movies_le_otto_montagne', 'ci'), ('italian_verbs_more_tenses_condizionale_passato', 'avremmo visto'), ('italian_verbs_more_tenses_condizionale_presente', 'vedrebbe'), ('italian_verbs_more_tenses_imperativo_con_noi', 'pensiamo'), ('italian_verbs_more_tenses_imperativo_con_voi', 'chiedete'), ('italian_verbs_learning_futuro_semplice', 'vedrai'), ('italian_verbs_learning_imperativo_con_lei', 'pensi'), ('italian_verbs_learning_imperativo_con_tu', 'chiedi'), ('italian_verbs_learning_imperfetto', 'vedevamo'), ('italian_verbs_learning_passato_prossimo', 'hanno visto'), ('italian_verbs_learning_presente_progressivo', 'stiamo vedendo')]
+SAMPLES = [('italian_cils_a1', 'il caffè'), ('italian_verbs_learning_presente', 'vedo'), ('italian_noun_phrases', 'il loro mondo'), ('italian_basics_numbers', 'undici'), ('italian_cils_a2', 'la fine'), ('italian_cils_b1', 'il passaggio'), ('italian_cils_b2', 'vestirsi'), ('italian_cognates', 'possibile'), ('italian_core_fluent_forever_625', 'il cane'), ('italian_frequency', 'la grazia'), ('italian_verbs_more_tenses_condizionale_passato', 'avremmo visto'), ('italian_verbs_more_tenses_condizionale_presente', 'vedrebbe'), ('italian_verbs_more_tenses_imperativo_con_noi', 'pensiamo'), ('italian_verbs_more_tenses_imperativo_con_voi', 'chiedete'), ('italian_verbs_learning_futuro_semplice', 'vedrai'), ('italian_verbs_learning_imperativo_con_lei', 'pensi'), ('italian_verbs_learning_imperativo_con_tu', 'chiedi'), ('italian_verbs_learning_imperfetto', 'vedevamo'), ('italian_verbs_learning_passato_prossimo', 'hanno visto'), ('italian_verbs_learning_presente_progressivo', 'stiamo vedendo')]
 _FIELDS = ["Italian", "English", "Hint", "Labels", "Details", "Forms", "IPA", "Example", "Note", "Fact",
            "FactTitle", "Image", "Audio", "Recognition", "Production"]
 
@@ -70,10 +72,6 @@ def _sanitise(src: Path, dst: Path) -> dict:
             kept = " ".join(t for t in tags.split() if t not in PRIVATE_TAGS)
             db.execute("UPDATE notes SET tags=? WHERE id=?", (f" {kept} ", nid))
         db.execute("UPDATE cards SET queue=0 WHERE queue=-1")
-        decks = json.loads(db.execute("SELECT decks FROM col").fetchone()[0])
-        for d in decks.values():
-            d["name"] = d["name"].replace("::Dormant::", "::More tenses::")
-        db.execute("UPDATE col SET decks=?", (json.dumps(decks),))
         counts = {
             "notes": db.execute("SELECT count(*) FROM notes").fetchone()[0],
             "cards": db.execute("SELECT count(*) FROM cards").fetchone()[0],
@@ -162,15 +160,6 @@ GROUPS = [
         ],
     ),
     (
-        "films",
-        "Film vocabulary",
-        "The words of a film, each with the line where it\u2019s spoken and a word-for-word translation.",
-        [
-            ("italian_movies_le_otto_montagne", "Le otto montagne (2022)", "A drama. Italian to English."),
-            ("italian_movies_benvenuti_al_sud", "Benvenuti al Sud (2010)", "A comedy. Italian to English."),
-        ],
-    ),
-    (
         "common",
         "Frequent words",
         "Ranked by how often they appear in film and TV dialogue.",
@@ -209,7 +198,6 @@ GROUPS = [
 _WORD_DECKS = [
     "italian_basics_numbers", "italian_cils_a1", "italian_cils_a2", "italian_cils_b1", "italian_cils_b2",
     "italian_core_fluent_forever_625", "italian_frequency",
-    "italian_movies_le_otto_montagne", "italian_movies_benvenuti_al_sud",
 ]
 _CILS = ["a1", "a2", "b1", "b2"]
 

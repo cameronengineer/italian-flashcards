@@ -240,7 +240,10 @@ class SuspensionAndTimingTests(unittest.TestCase):
         plan = reconcile.Plan(suspend=[10, 10, 20, 30, 40])
         cards = [{"cardId": 10, "queue": -1}, {"cardId": 20, "queue": 2}, {}, {"cardId": 40, "queue": 2}]
         # Card 40 was moved by you out of the pipeline's decks: never touched.
-        decks = {"Italian::Verbs": [10, 20, 30], "ZCam's Decks - Old::Italian - Verbs": [40]}
+        decks = {
+            "Cam's Decks - Italiano Verbi Presente": [10, 20, 30],
+            "ZCam's Decks - Old::Italian - Verbs": [40],
+        }
 
         def anki(action, **kw):
             if action == "cardsInfo":

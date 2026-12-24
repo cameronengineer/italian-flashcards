@@ -69,7 +69,7 @@ def writer_lock(database: Path | None = None):
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def run_process(cmd, *, input=None, timeout=60, cwd=None, stop=None):
+def run_process(cmd, *, input=None, timeout=60, cwd=None, stop=None, env=None):
     """Run a provider in its own process group; cancel children on interruption."""
     import signal
 
@@ -80,6 +80,7 @@ def run_process(cmd, *, input=None, timeout=60, cwd=None, stop=None):
         stderr=subprocess.PIPE,
         text=True,
         cwd=cwd,
+        env=env,
         start_new_session=True,
     )
     deadline = time.monotonic() + timeout

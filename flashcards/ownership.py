@@ -17,4 +17,6 @@ def tags_for(existing, wanted):
 
 
 def deck_owned(deck: str):
-    return deck.startswith("Italian::")
+    from .decks import owned
+
+    return owned(deck)

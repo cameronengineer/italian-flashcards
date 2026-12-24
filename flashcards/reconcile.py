@@ -7,7 +7,7 @@ pipeline owns its notetype and never gets surprise notetype copies.
 Rules (safety first):
 
 * Only notes on the pipeline's notetype, in the pipeline's decks
-  (``Italian::*``), are ever touched.
+  ("Cam's Decks - Italiano …", see ``decks``), are ever touched.
 * Study history never overrides the desired content, enabled directions, or
   retirement decisions.
 * Obsolete notes are retired once their replacement is confirmed in Anki,
@@ -29,7 +29,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from . import report, semantics
+from . import overrides, report, semantics
 from .db import transaction
 from .ownership import OWNER_TAG, tags_for, deck_owned
 
@@ -89,6 +89,7 @@ class Plan:
     uploaded: int = 0
     suspended: int = 0
     resumed: int = 0
+    unmoved: int = 0  # cards still outside their deck after changeDeck
 
     def result(self) -> str:
         """``+231 new · 6 updated · 357 old cards replaced`` (what apply changed)."""
@@ -96,7 +97,12 @@ class Plan:
             f"+{self.added:,} new notes" if self.added else "",
             f"{len(self.update):,} note updates" if self.update else "",
             f"{self.retired:,} obsolete notes removed" if self.retired else "",
-            f"{sum(len(c) for c, _ in self.move):,} cards moved" if self.move else "",
+            f"{sum(len(c) for c, _ in self.move) - self.unmoved:,} cards moved"
+            if sum(len(c) for c, _ in self.move) > self.unmoved
+            else "",
+            f"{self.unmoved:,} cards Anki did not move (move them in Browse: Change Deck)"
+            if self.unmoved
+            else "",
             f"{len(self.rejected):,} rejected by Anki" if self.rejected else "",
             f"{self.suspended:,} newly suspended cards (history kept)" if self.suspended else "",
             f"{self.resumed:,} dormant cards activated" if self.resumed else "",
@@ -191,10 +197,11 @@ def _sync_dormancy(conn, plan, note_of):
                 managed.pop(cid)
     conn.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)", (checkpoint, json.dumps(managed)))
     conn.commit()
+    # Anki's answer is not trusted (AnkiConnect's unsuspend returns null even when
+    # it worked); every card's state is read back and checked just below.
     for action, ids in (("suspend", suspend), ("unsuspend", resume)):
         for group in chunks(ids, 500):
-            if not invoke(action, cards=group):
-                raise RuntimeError(f"Anki did not confirm dormant-card {action}")
+            invoke(action, cards=group)
     changed = {}
     for group in chunks(suspend + resume, 500):
         changed.update({c["cardId"]: c for c in invoke("cardsInfo", cards=group) if c})
@@ -405,15 +412,33 @@ class _StaleReasons:
         self.numbers = dict(
             conn.execute("SELECT id, card_number FROM lexemes WHERE card_number IN ('singular','plural')")
         )
+        self.dropped_phrases = overrides.phrase_changes(conn, "form_drops")
+        self.no_article = {
+            r[0] for r in conn.execute("SELECT id FROM lexemes WHERE pos='noun' AND display=lemma")
+        }
+        #: Lists with no cards of their own (the films: their lines show on other decks' cards).
+        self.examples_only = {
+            r[0]
+            for r in conn.execute(
+                "SELECT id FROM lists WHERE coalesce(json_extract(settings, '$.examples_only'), 0) != 0"
+            )
+        }
+        #: Words in some list, and those in a list that has cards (planning.CARD_ROOTS).
+        from .planning import CARD_ROOTS
+
+        self.listed = {r[0] for r in conn.execute("SELECT DISTINCT lexeme_id FROM list_items")}
+        self.card_words = {r[0] for r in conn.execute(CARD_ROOTS)}
 
     def reason(self, key) -> str | None:
         parts = key.split(":")
         return (
             self.retirements.get(key)
             or self._ignored(parts)
+            or self._examples_only(parts)
             or self._left_list(parts)
             or ("No longer a cognate card" if parts[0] == "cognate" else None)  # one card per word now
             or self._unused_number(parts)
+            or self._unnatural_phrase(parts)
         )
 
     def _ignored(self, parts):
@@ -425,11 +450,31 @@ class _StaleReasons:
             return f"Claude: not a useful card — {self.ignored[parts[1]]}"
         return None
 
+    def _examples_only(self, parts):
+        if parts[0] in ("vocab", "phrase") and len(parts) == 3:
+            listed = parts[2].partition("@")[2] or self.key_lists.get(parts[1])
+            if listed in self.examples_only:
+                return f"List {listed} has no cards of its own (examples only)"
+            return None
+        # A word now only in a film keeps no drills either (noun phrases, verb forms, cognates).
+        if parts[0] in ("nphrase", "form", "cognate") and len(parts) > 1:
+            if parts[1] in self.listed and parts[1] not in self.card_words:
+                return "Only in lists with no cards of their own (examples only)"
+        return None
+
     def _left_list(self, parts):
         if parts[0] not in ("vocab", "phrase") or len(parts) != 3 or parts[1] not in self.memberships:
             return None
         listed = parts[2].partition("@")[2] or self.key_lists.get(parts[1])
         return f"No longer in list {listed}" if listed and listed not in self.memberships[parts[1]] else None
+
+    def _unnatural_phrase(self, parts):
+        if parts[0] != "nphrase" or len(parts) < 4:
+            return None
+        why = self.dropped_phrases.get((parts[1], parts[2].lower(), parts[3]))
+        if why:
+            return f"Not a natural phrase — {why}"
+        return "This word takes no article" if parts[1] in self.no_article else None
 
     def _unused_number(self, parts):
         # A noun-phrase drill in a number the word isn't used in (un occhiale, i latti).
@@ -490,13 +535,18 @@ def ensure_model() -> str:
 
 #: Deck options preset for the pipeline's decks (a copy of what they used before).
 PRESET = "Italian flashcards"
+#: No leeches (the user's choice): a card that keeps failing stays in the deck.
+#: 9999 lapses is the highest leech threshold Anki's options take, and "tag only"
+#: (1) means even that would never suspend a card.
+LEECH_FAILS, LEECH_TAG_ONLY = 9999, 1
 _spaced: set[str] = set()  # profiles whose deck options were checked by this process
 
 
 def space_siblings(profile: str) -> int:
     """Never show a word's Italian → English and English → Italian cards on the
     same day: Anki's "bury siblings" (new, review and interday learning) on the
-    deck options of the ``Italian`` decks.
+    deck options of the pipeline's decks ("Cam's Decks - Italiano …"). The same
+    options turn leeches off (``LEECH_FAILS``, ``LEECH_TAG_ONLY``).
 
     A preset shared with any other deck (e.g. Default, used by ZCam's Decks - Old)
     is never changed: those Italian decks move to their own copy of it instead.
@@ -507,7 +557,7 @@ def space_siblings(profile: str) -> int:
         return 0
     configs = {d: invoke("getDeckConfig", deck=d) for d in invoke("deckNames")}
     configs = {d: c for d, c in configs.items() if isinstance(c, dict) and "id" in c}
-    ours = {d for d in configs if d == "Italian" or d.startswith("Italian::")}
+    ours = {d for d in configs if deck_owned(d)}
     shared = {c["id"] for d, c in configs.items() if d not in ours}
     changed = 0
     move = sorted(d for d in ours if configs[d]["id"] in shared)
@@ -524,10 +574,15 @@ def space_siblings(profile: str) -> int:
     for config in presets.values():
         if config["id"] in shared:
             continue
-        if config["new"].get("bury") and config["rev"].get("bury") and config.get("buryInterdayLearning"):
+        lapse = config.setdefault("lapse", {})
+        buried = (
+            config["new"].get("bury") and config["rev"].get("bury") and config.get("buryInterdayLearning")
+        )
+        if buried and (lapse.get("leechFails"), lapse.get("leechAction")) == (LEECH_FAILS, LEECH_TAG_ONLY):
             continue
         config["new"]["bury"] = config["rev"]["bury"] = True
         config["buryInterdayLearning"] = True
+        lapse.update(leechFails=LEECH_FAILS, leechAction=LEECH_TAG_ONLY)
         if not invoke("saveDeckConfig", config=config):
             raise RuntimeError("Anki did not save the Italian flashcards deck options")
         changed += 1
@@ -546,6 +601,16 @@ def _upload_media(names: set[str]) -> int:
             raise RuntimeError(f"Media upload did not confirm {name}")
         n += 1
     return n
+
+
+def _unmoved(moves: list[tuple[list[int], str]]) -> int:
+    """Cards still outside their new deck after changeDeck. AnkiConnect has answered
+    "ok" without moving cards before, so the move is read back and counted."""
+    wanted = {cid: deck for cards, deck in moves for cid in cards}
+    seen = {}
+    for group in chunks(sorted(wanted), 500):
+        seen.update({c["cardId"]: c.get("deckName") for c in invoke("cardsInfo", cards=group) if c})
+    return sum(1 for cid, deck in wanted.items() if seen.get(cid) != deck)
 
 
 def _multi(actions: list[dict]) -> None:
@@ -708,6 +773,7 @@ def run(conn: sqlite3.Connection, *, dry_run: bool = False, allow_retire: bool =
         _multi(
             [{"action": "changeDeck", "params": {"cards": cards, "deck": deck}} for cards, deck in plan.move]
         )
+        plan.unmoved = _unmoved(plan.move)
         _verify_notes(verify)
         _suspend_active(plan)
         plan.retired = _retire(conn, plan, final, note_of, allow_retire)

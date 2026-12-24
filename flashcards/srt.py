@@ -226,6 +226,24 @@ def lemmatise(token: str) -> tuple[str, str] | None:
     return got
 
 
+def _base_lemmas(pool: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Drop a candidate that is itself a form of another candidate of the same
+    part of speech: *leggeri* → leggero (light), not "leggere" (its feminine
+    plural, which Wiktionary also lists as an adjective)."""
+    keys = set(pool)
+
+    def form_of_another(lemma: str, pos: str) -> bool:
+        return any(
+            other != lemma
+            and _KAIKKI_POS.get(p) == pos
+            and "form-of" in (tags or "")
+            and (other, pos) in keys
+            for other, p, tags in kaikki.lemmas_for(lemma)
+        )
+
+    return [c for c in pool if not form_of_another(*c)] or pool
+
+
 def _lemmatise(token: str) -> tuple[str, str] | None:
     if token in _ELISION:
         lemma = _ELISION[token]
@@ -244,6 +262,7 @@ def _lemmatise(token: str) -> tuple[str, str] | None:
     if cands:
         self_lemma = [c for c in cands if plain(c[0]) == plain(token) and c[1] != "name"]
         pool = self_lemma or [c for c in cands if c[1] != "name"] or cands
+        pool = _base_lemmas(pool)
         pool.sort(key=lambda c: _POS_PREF.index(c[1]) if c[1] in _POS_PREF else 99)
         return normalise_spelling(pool[0][0]), pool[0][1]
     for clitic in _CLITICS:  # dimmelo → dimme(lo) → dire …
@@ -313,6 +332,10 @@ def _line_tokens(line: str):
         previous = m.end()
 
 
+#: Other lines kept for a word, for when its first turns out to be broken Italian.
+MORE_EXAMPLES = 5
+
+
 def word_items(path: Path) -> list:
     from .domain import Item
 
@@ -320,6 +343,7 @@ def word_items(path: Path) -> list:
     counts = Counter()
     first = {}
     example = {}
+    seen_in = defaultdict(list)
     forms_seen = defaultdict(Counter)
     for token in stream:
         if token.status != "resolved":
@@ -328,6 +352,7 @@ def word_items(path: Path) -> list:
         counts[key] += 1
         forms_seen[key][token.text.lower()] += 1
         first.setdefault(key, token.cue)
+        seen_in[key].append(token.cue)
         previous = example.get(key)
         n = len(tokens(cues[token.cue].text))
         if previous is None or (6 <= n <= 14 and not 6 <= len(tokens(cues[previous].text)) <= 14):
@@ -335,6 +360,14 @@ def word_items(path: Path) -> list:
     items = []
     for (lemma, pos), n in sorted(counts.items(), key=lambda kv: (-kv[1], first[kv[0]], kv[0])):
         ex = cues[example[(lemma, pos)]]
+        # Good learning lengths first, in film order; a line said twice counts once.
+        others = {
+            cues[i].text: timestamp(cues[i].start_ms)
+            for i in sorted(
+                set(seen_in[(lemma, pos)]), key=lambda i: (not 4 <= len(tokens(cues[i].text)) <= 16, i)
+            )
+            if cues[i].text != ex.text and len(tokens(cues[i].text)) >= 3
+        }
         items.append(
             Item(
                 raw=lemma,
@@ -345,6 +378,7 @@ def word_items(path: Path) -> list:
                     "first_seen": timestamp(cues[first[(lemma, pos)]].start_ms),
                     "example": ex.text,
                     "example_at": timestamp(ex.start_ms),
+                    "more_examples": list(others.items())[:MORE_EXAMPLES],
                     "forms": [f for f, _ in forms_seen[(lemma, pos)].most_common(4)],
                 },
             )

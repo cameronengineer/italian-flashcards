@@ -29,7 +29,7 @@ from . import kaikki, lists as lists_mod, overrides, report
 from .db import transaction
 from .runtime import atomic_text, atomic_json
 from .facts import normalise as fact_key
-from .italian import cognate, definite_article, normalise_spelling, plain, with_article
+from .italian import cognate, definite_article, normalise_spelling, noun_display, plain, with_article
 from .paths import INPUTS_DIR, LEXICON_DIR
 from .util import md5_hex, print_banner
 
@@ -197,8 +197,9 @@ def _resolve(item: lists_mod.Item, l: lists_mod.ListDef) -> dict:
             rec["irregular"] = 1 if info.get("irregular") else 0
     if pos == "noun":
         rec["gender"] = rec["gender"] or item.gender
-        if rec["gender"] in ("masculine", "feminine"):
-            rec["display"] = with_article(definite_article(lemma, rec["gender"]), lemma)
+        display = noun_display(lemma, rec["gender"])
+        if display:
+            rec["display"] = display
         elif item.gender:
             rec["display"] = with_article(definite_article(lemma, item.gender), lemma)
         prov["gender"] = "kaikki" if entry and kaikki.gender(entry) else ("list" if item.gender else None)
@@ -516,8 +517,31 @@ def film_line(text: str) -> str:
     return " ".join((text or "").split()).strip('"“”«»').strip()
 
 
+#: Small words a subtitle capitalises only because it broke the line there.
+_LINE_BREAK_CAPITAL = re.compile(
+    r"(?<=[a-zàèéìòù,] )(?=(?:In|Il|Lo|La|Le|Gli|Un|Una|Per|Perché|Che|Quando|Quello|Come|Se|Ma|E|È|Né|Non|"
+    r"Nel|Nella|Nei|All|Con|Dove|Mi|Ti|Si|Ci|Ho|Sono|Poi|Mentre|Altrimenti)\b)(\w)"
+)
+
+
+def tidy_line(text: str) -> str:
+    """A film line without its subtitle's typing slips (un po 'di → un po' di, a
+    capital where the line broke). For showing only: glosses are kept by ``film_line``."""
+    text = re.sub(r"\bpo ?[’'] ?(?=\w)", "po' ", text)
+    text = re.sub(r"\bpo [’'](?!\w)", "po'", text)
+    text = re.sub(r"\bbit [’'] ?(?=\w)", "bit ", text)  # the same slip in the word-for-word line
+    text = re.sub(r"\bbit [’'](?!\w)", "bit", text)
+    text = _LINE_BREAK_CAPITAL.sub(lambda m: m[1].lower(), text)
+    return text.removesuffix('",').rstrip() if text.count('"') % 2 else text
+
+
 def film_line_key(text: str) -> str:
     return md5_hex(film_line(text))
+
+
+#: Lines the audit may take off a word before it gets no example at all: by then
+#: the films use another word spelled the same (è successo, on il successo).
+MAX_DROPPED_EXAMPLES = 2
 
 
 def film_examples(conn: sqlite3.Connection) -> dict[str, dict]:
@@ -527,14 +551,25 @@ def film_examples(conn: sqlite3.Connection) -> dict[str, dict]:
     always made for exactly the line on the card.
     """
     out: dict[str, dict] = {}
+    # Lines the audit took off a word: they show another word spelled the same
+    # (Vai piano = slowly, on il piano = plan). The word's next line is used instead.
+    dropped = {
+        r[0]: set(json.loads(r[1]))
+        for r in conn.execute("SELECT lexeme_id, value_json FROM overrides WHERE field='dropped_examples'")
+    }
+    broken = {r[0] for r in conn.execute("SELECT key FROM film_lines WHERE ok=0")}
     for r in conn.execute(
         "SELECT list_id, lexeme_id, context FROM list_items WHERE context IS NOT NULL ORDER BY list_id, rank"
     ):
-        if r["lexeme_id"] in out:
+        if r["lexeme_id"] in out or len(dropped.get(r["lexeme_id"], ())) >= MAX_DROPPED_EXAMPLES:
             continue
         ctx = json.loads(r["context"])
-        if ctx.get("example"):
-            out[r["lexeme_id"]] = {**ctx, "list": r["list_id"], "example": film_line(ctx["example"])}
+        others = ctx.pop("more_examples", [])
+        for text, at in [(ctx.get("example"), ctx.get("example_at")), *others]:
+            line = film_line(text or "")
+            if line and line not in dropped.get(r["lexeme_id"], ()) and md5_hex(line) not in broken:
+                out[r["lexeme_id"]] = {**ctx, "list": r["list_id"], "example": line, "example_at": at}
+                break
     return out
 
 
@@ -572,13 +607,14 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
             }
         )
     facts = {r["word"]: r for r in conn.execute("SELECT * FROM word_facts WHERE has_fact = 1")}
+    own_facts = overrides.own_facts(conn)
     with io.StringIO() as fh:
         for r in conn.execute(
             f"SELECT * FROM lexemes WHERE id IN (SELECT lexeme_id FROM list_items WHERE list_id IN ({marks})) "
             "ORDER BY lemma, pos",
             configured,
         ):
-            f = facts.get(fact_key(r["lemma"]))
+            f = own_facts.get(r["id"]) or facts.get(fact_key(r["lemma"]))
             rec = {
                 "id": r["id"],
                 "lemma": r["lemma"],
@@ -632,6 +668,7 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
             configured,
         ):
             ctx = json.loads(r["context"]) if r["context"] else {}
+            ctx.pop("more_examples", None)
             ctx.pop("example", None)  # already in inputs/movies/<film>/words.csv
             rec = {
                 "list": r["list_id"],
@@ -669,7 +706,12 @@ def import_human_edits(conn: sqlite3.Connection) -> int:
                     raise ValueError(
                         f"Human override references missing lexeme {rec['id']}; restore the authoritative database first"
                     )
-                n += overrides.set_override(conn, rec["id"], field, rec.get(field))
+                value = rec.get(field)
+                if overrides.stored_by_audit(conn, rec["id"], field, value):
+                    continue
+                if field == "fact" and value is None:
+                    value = {"text": ""}  # a fact taken off the word leaves no "fact" in the file
+                n += overrides.set_override(conn, rec["id"], field, value)
         overrides.apply(conn)
         if n:
             conn.execute("DELETE FROM metadata WHERE key='notes_generation'")

@@ -101,12 +101,35 @@ class VerbPublicationTests(unittest.TestCase):
 
     def test_requested_forms_are_learning_and_other_forms_are_dormant(self):
         c = self.fixture()
-        self.complete_verb(c)
-        notes.build(c)
+        # Six tenses studied, the conditionals and two imperatives dormant (plan.toml
+        # itself studies every tense: see test_plan_studies_every_tense).
+        config = lists.load_plan()
+        config = replace(
+            config,
+            conjugation=replace(
+                config.conjugation,
+                learning_tenses=(
+                    "presente",
+                    "passato_prossimo",
+                    "futuro_semplice",
+                    "imperativo",
+                    "imperfetto",
+                    "presente_progressivo",
+                ),
+                learning_imperative_persons=("Lei", "tu"),
+            ),
+        )
+        with patch.object(planning, "load_plan", return_value=config):
+            self.complete_verb(c)
+            notes.build(c)
         forms = [dict(r) for r in c.execute("SELECT * FROM v4_notes WHERE card_type='form'")]
         self.assertEqual(len(forms), 46)
-        dormant = [r for r in forms if "::Dormant::" in r["deck"]]
-        forms = [r for r in forms if "::Learning::" in r["deck"]]
+        # Learning or dormant is a tag, not a deck: each tense has one flat deck.
+        dormant = [r for r in forms if "fc::dormant" in r["tags"].split()]
+        forms = [r for r in forms if "fc::dormant" not in r["tags"].split()]
+        self.assertTrue(all(r["deck"].startswith("Cam's Decks - Italiano Verbi ") for r in forms + dormant))
+        self.assertIn("Cam's Decks - Italiano Verbi Imperativo con Lei", {r["deck"] for r in forms})
+        self.assertIn("Cam's Decks - Italiano Verbi Condizionale Presente", {r["deck"] for r in dormant})
         self.assertEqual(len(forms), 32)
         self.assertEqual(len(dormant), 14)
         self.assertEqual(len({r["deck"] for r in forms}), 7)
@@ -127,6 +150,12 @@ class VerbPublicationTests(unittest.TestCase):
         self.assertEqual(formal["Hint"], "formal")
         self.assertIn("Imperativo", formal["Labels"])
         self.assertEqual(c.execute("SELECT count(*) FROM form_prompts").fetchone()[0], 46)
+
+    def test_plan_studies_every_tense(self):
+        """No dormant cards: every generated tense and imperative person is studied."""
+        conjugation = lists.load_plan().conjugation
+        self.assertEqual(set(conjugation.learning_tenses), set(conjugation.tenses))
+        self.assertEqual(set(conjugation.learning_imperative_persons), {"tu", "Lei", "noi", "voi"})
 
     def test_publishing_hidden_tenses_later_reuses_finished_generation(self):
         c = self.fixture()
@@ -188,6 +217,27 @@ class VerbPublicationTests(unittest.TestCase):
         self.assertEqual(row["action"], "ignore")
         self.assertIn("Not appropriate", row["reason"])
 
+    def test_prompts_under_an_old_meaning_id_reopen_the_finished_job(self):
+        """A meaning re-imported under a new ID left finished verbs' prompts under
+        the old one: the cards found no English and waited for Claude forever."""
+        c = self.fixture()
+        self.complete_verb(c)
+        c.execute("UPDATE form_prompts SET source_id='legacy:x:0'")
+        c.commit()
+        queue.plan(c)
+        self.assertEqual(
+            c.execute("SELECT status FROM ai_jobs WHERE kind='verb_prompts'").fetchone()[0], "pending"
+        )
+        self.complete_verb(c)  # Claude answers again, under the current meaning
+        queue.plan(c)
+        notes.build(c)
+        self.assertEqual(
+            c.execute("SELECT status FROM ai_jobs WHERE kind='verb_prompts'").fetchone()[0], "done"
+        )
+        self.assertEqual(
+            c.execute("SELECT count(*) FROM v4_notes WHERE card_type='form' AND ready=0").fetchone()[0], 0
+        )
+
     def test_potere_imperatives_are_never_asked_for_or_published(self):
         c = self.fixture(lemma="potere")
         ignored = {("imperativo", person) for person in ("tu", "Lei", "noi", "voi")}
@@ -231,7 +281,7 @@ class RetirementPolicyTests(unittest.TestCase):
             fields or {},
             ["fc::owned"],
             [nid * 10],
-            {"Italian::Verbs::Presente"},
+            {"Italian::Verbs::Learning::Presente"},
             templates={nid * 10: "Production"},
             cards_info={nid * 10: {"type": 2, "reps": 30, "queue": 2}},
         )
@@ -252,10 +302,10 @@ class RetirementPolicyTests(unittest.TestCase):
         c = database(self)
         lexeme(c, pos="verb")
         fields = desired(c, key="form:x:presente:io")
-        c.execute("UPDATE v4_notes SET deck='Italian::Verbs::Learning::Presente'")
+        c.execute("UPDATE v4_notes SET deck='Cam''s Decks - Italiano Verbi Presente'")
         old = self.studied(fields["Key"], fields=fields)
         plan = self.plan(c, [old])
-        self.assertEqual(plan.move, [([100], "Italian::Verbs::Learning::Presente")])
+        self.assertEqual(plan.move, [([100], "Cam's Decks - Italiano Verbi Presente")])
         self.assertEqual(plan.retire, [])
         self.assertEqual(plan.add, [])
 
@@ -291,7 +341,7 @@ class RetirementPolicyTests(unittest.TestCase):
             if action == "notesInfo":
                 return [{"noteId": 10, "fields": {"Key": {"value": key}}, "cards": [100]}]
             if action == "getDecks":
-                return {"Italian::Verbs::Condizionale Presente": [100]}
+                return {"Cam's Decks - Italiano Verbi Condizionale Presente": [100]}
             if action == "deleteNotes":
                 return None
             raise AssertionError(action)

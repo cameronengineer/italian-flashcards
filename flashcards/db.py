@@ -5,15 +5,16 @@
   lexemes, senses            one record per root word; what it means on a card
   lists, list_items          what to learn and which roots each list holds
   source_observations        every input row, as read (lineage for meanings)
-  overrides                  your edits, applied over AI and dictionary data
+  overrides                  your edits and the audit's fixes, applied over AI and
+                             dictionary data
   ai_jobs, ai_cache          the durable AI queue; every AI answer
-  form_prompts, form_exclusions, word_facts, film_glosses, cue_fixes
+  form_prompts, form_exclusions, word_facts, film_glosses, film_lines, cue_fixes
                              what Claude wrote
   mnemonics, mistakes        leech-doctor memory aids; practice mistakes
   v4_notes                   the notes Anki should hold (rebuilt every build)
   identity, retirements, sync_runs, card_knowledge
                              what was sent to Anki, and what you know
-  audits                     latest AI audit verdict per note
+  audits, audit_reviews      latest AI audit verdict per note; the reviews behind them
   asset_manifest, metadata   media provenance; checkpoints
 
 An existing database is upgraded by ``MIGRATIONS`` (tracked with
@@ -180,6 +181,14 @@ CREATE TABLE IF NOT EXISTS film_glosses (
     model       TEXT,
     created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS film_lines (
+    key         TEXT PRIMARY KEY,           -- md5 of the line as shown (lexicon.film_line_key)
+    italian     TEXT NOT NULL,
+    ok          INTEGER NOT NULL,           -- 0: broken Italian (machine-translated subtitles); no card shows it
+    reason      TEXT,
+    model       TEXT,
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS cue_fixes (
     lexeme_id TEXT PRIMARY KEY, prompt TEXT NOT NULL, source_hint TEXT NOT NULL DEFAULT '',
     english TEXT NOT NULL, hint TEXT
@@ -252,6 +261,20 @@ CREATE TABLE IF NOT EXISTS audits (
     model          TEXT,
     audited_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (natural_key, direction)
+);
+
+-- The levels of review behind `./run.sh audit` (card_audit.py): one row per card
+-- content and rules version, so nothing is reviewed twice.
+CREATE TABLE IF NOT EXISTS audit_reviews (
+    card_hash   TEXT NOT NULL,              -- quality.note_hash of the card as reviewed
+    rules       TEXT NOT NULL,              -- tasks.AUDIT_RULES_VERSION
+    lexeme_id   TEXT,
+    outcome     TEXT NOT NULL,              -- passed | dismissed | fixed | unresolved
+    problems    TEXT,                       -- JSON: what was reported, and each decision
+    changes     TEXT,                       -- JSON: the changes made to its word
+    rounds      INTEGER NOT NULL DEFAULT 0, -- fixer → checker rounds
+    reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (card_hash, rules)
 );
 
 -- ── Media provenance and checkpoints ───────────────────────────────────

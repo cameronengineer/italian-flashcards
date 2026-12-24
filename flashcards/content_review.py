@@ -61,31 +61,6 @@ def language_direction_warning(italian, english):
     return len(left & en) >= 2 and len(right & it) >= 2 and len(left & it) < len(right & it)
 
 
-def audit_priority(conn, rows):
-    ambiguous = {key for g in collisions(rows) for key, _fields in g}
-    unusual = {
-        r[0]
-        for r in conn.execute(
-            "SELECT lexeme_id FROM senses WHERE active=1 AND (json_extract(features,'$.plural_gender') != json_extract(features,'$.singular_gender'))"
-        )
-    }
-
-    for row in conn.execute("SELECT id,gender,forms_json FROM lexemes WHERE pos='noun'"):
-        if any(
-            f.get("number") == "plural" and f.get("gender") and f["gender"] != row["gender"]
-            for f in json.loads(row["forms_json"] or "{}").get("noun_forms", [])
-        ):
-            unusual.add(row["id"])
-
-    def rank(row):
-        high_risk = (
-            row["key"] in ambiguous or row.get("card_type") == "form" or row.get("lexeme_id") in unusual
-        )
-        return (not high_risk, row.get("sort_order", 0), row["key"])
-
-    return sorted(rows, key=rank)
-
-
 def audit_coverage(conn):
     audits = {r["natural_key"]: r for r in conn.execute("SELECT * FROM audits WHERE direction='note'")}
     result = {"publishable": 0, "audited": 0, "unaudited": 0, "pass": 0, "warn": 0, "fail": 0}

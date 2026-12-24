@@ -88,7 +88,14 @@ def new_card_queue(sample: int = 100) -> dict:
     decks: dict[str, dict[str, int]] = {}
     for _due, deck, label in upcoming:
         decks.setdefault(deck, dict.fromkeys(DIRECTIONS.values(), 0))[label] += 1
-    config = invoke("getDeckConfig", deck="Italian") or {}
+    # No parent deck holds the options any more: read them from the pipeline's
+    # decks (they share one preset, "Italian flashcards").
+    from .decks import owned
+
+    ours = sorted(d for d in invoke("deckNames") if owned(d))
+    configs = {d: invoke("getDeckConfig", deck=d) or {} for d in ours}
+    config = configs[ours[0]] if ours else {}
+    others = sorted(d for d, c in configs.items() if c.get("id") != config.get("id"))
     return {
         "waiting": waiting,
         f"next_{sample}_by_position": {
@@ -103,6 +110,7 @@ def new_card_queue(sample: int = 100) -> dict:
             "new_card_sort_order": SORT.get(config.get("newSortOrder"), config.get("newSortOrder")),
             "bury_new_siblings": config.get("new", {}).get("bury"),
             "bury_review_siblings": config.get("rev", {}).get("bury"),
+            "decks_on_another_preset": others,
         },
     }
 
