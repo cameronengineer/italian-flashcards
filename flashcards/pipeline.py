@@ -659,6 +659,10 @@ def run(options) -> int:
             report.line(publish(this, conn, final=True))
             export(this, conn)
             facts = conclude(this, conn)
+        from . import backup
+
+        if copied := backup.mirror():
+            report.item("second copy", copied)
         print_summary(this, facts)
         this.code = exit_code(this)
         return this.code

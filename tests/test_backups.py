@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import closing
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -106,6 +107,31 @@ class SnapshotTests(unittest.TestCase):
         with closing(sqlite3.connect(self.root / "collection.anki2")) as copy:
             self.assertEqual(copy.execute("SELECT * FROM notes").fetchall(), [(1, "la casa")])
             self.assertEqual(copy.execute("SELECT * FROM revlog").fetchall(), [(5, 10)])
+
+    def test_the_second_copy_holds_backups_and_media_and_only_adds(self):
+        disk = self.root / "disk"
+        folders = {}
+        for name in ("AUDIO_DIR", "IMAGE_DIR", "AUDIO_DIR_COMPRESSED", "IMAGE_DIR_COMPRESSED"):
+            folders[name] = self.root / "media" / name.lower()
+            folders[name].mkdir(parents=True)
+            (folders[name] / "a.bin").write_bytes(name.encode())
+            patcher = patch(f"flashcards.backup.paths.{name}", folders[name])
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        saved = backup.snapshot()
+        cfg = replace(backup.settings.backups, mirror_dir=str(disk / "flashcards"))
+        with patch.object(backup, "settings", replace(backup.settings, backups=cfg)):
+            self.assertIn("isn't available", backup.mirror())  # not connected: nothing is created
+            self.assertFalse(disk.exists())
+            disk.mkdir()
+            self.assertIn("5 new files", backup.mirror())
+            self.assertIn("up to date", backup.mirror())
+            (folders["AUDIO_DIR"] / "a.bin").unlink()
+            (folders["AUDIO_DIR"] / "b.bin").write_bytes(b"new")
+            self.assertIn("1 new files", backup.mirror())
+        copy = disk / "flashcards"
+        self.assertEqual((copy / "database" / saved.name).read_bytes(), saved.read_bytes())
+        self.assertEqual({p.name for p in (copy / "media" / "audio_dir").iterdir()}, {"a.bin", "b.bin"})
 
     def test_anki_is_not_changed_when_it_cannot_be_backed_up(self):
         with self.assertRaisesRegex(RuntimeError, "nothing was changed in Anki"):

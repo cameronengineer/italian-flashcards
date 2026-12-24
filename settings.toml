@@ -85,7 +85,9 @@ drift_guard_ratio = 0.05
 keep_last = 10           # database backups: the newest 10 …
 keep_anki = 5            # … Anki collection backups: the newest 5 …
 keep_days = 14           # … and for both, the first backup of each of the last 14 days
-# Optional second copy outside the repo, e.g. "~/Library/Mobile Documents/com~apple~CloudDocs/flashcards-backups".
+# A second copy on another disk or a synced folder, e.g. "/Volumes/MyDisk/flashcards-backup": the
+# backups, the audio and the pictures. About 9 GB at first, then only what is new, at the end of
+# each run. A disk that isn't connected is skipped until the next run. "" = no second copy.
 mirror_dir = ""
 
 [audit]
