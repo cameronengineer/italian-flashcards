@@ -667,6 +667,27 @@ class CardAuditTests(unittest.TestCase):
         self.assertTrue(card_audit._refusal(unit, {**blank, "change": "gender", "value": "both"}))
         self.assertIsNone(card_audit._refusal(unit, {**blank, "change": "ipa", "value": "/ˈka.sa/"}))
 
+    def test_a_change_that_could_not_be_stored_is_not_reported_as_fixed(self):
+        fields = desired(self.conn)
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "audit.csv"
+        fake = FakeAI(
+            audit_meaning=[FLAGGED],
+            audit_italian=[OK],
+            audit_fix=[fix(changes=[MEANING])],
+            audit_check=[check([True])],
+        )
+        with (
+            patch.object(audit, "connect", lambda: closing_guard(self.conn)),
+            patch.object(audit, "AI", lambda conn: fake),
+            patch.object(card_audit, "apply_changes", return_value=set()),
+            patch.object(audit.notes_mod, "build"),
+            patch.object(audit.lexicon, "export_jsonl"),
+            redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(audit.run(limit=1, out=path), 0)
+        self.assertIn("0 fixed, 1 unresolved", out.getvalue())
+        self.assertEqual(quality.audit_outcome(self.conn, fields), "unresolved")
+
     def test_the_command_reviews_applies_and_keeps_the_lexicon_file_current(self):
         desired(self.conn)
         path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "audit.csv"

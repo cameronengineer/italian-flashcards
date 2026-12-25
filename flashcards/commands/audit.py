@@ -137,7 +137,8 @@ def run(
                 )
                 rep = card_audit.run_pass(conn, ai, todo, workers=workers, label=f"pass {number} groups")
                 reports.append(rep)
-                if rep.changed:  # rebuilt cards with new content go back to level 1
+                if rep.changed or rep.outcomes.get("fixed"):
+                    # Rebuilt cards with new content go back to level 1.
                     settled = _rebuild(conn)
                     for r in reports:
                         r.settle(settled)
