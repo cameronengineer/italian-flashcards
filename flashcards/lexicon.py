@@ -517,34 +517,35 @@ def _retire_removed_lists(conn: sqlite3.Connection, removed: list[str]) -> int:
 def _assign_images(conn: sqlite3.Connection) -> None:
     """Reuse an existing image per root where one exists; never delete.
 
-    A picture belongs to one word. A new word spelled like another (spesso = thick,
-    where spesso = often already has the picture) gets an image key of its own, so
-    its own picture is drawn. A card's existing picture never changes here.
+    A picture belongs to one word. A word getting its first card (it has no
+    ``key_list`` yet) that is spelled like another (spesso = thick, where spesso =
+    often already has the picture) gets an image key of its own, so its own picture
+    is drawn. Pictures of words that have, or had, a card never change here.
     """
     from .planning import CARD_ROOTS
 
     rows = conn.execute(
-        f"SELECT id, lemma, pos, display, image_key, id IN ({CARD_ROOTS}) AS has_card FROM lexemes "
-        "ORDER BY has_card DESC, rowid"
+        "SELECT id, lemma, pos, display, image_key, key_list, "
+        f"ignored IS NULL AND id IN ({CARD_ROOTS}) AS has_card FROM lexemes "
+        "ORDER BY key_list IS NULL, has_card DESC, rowid"
     ).fetchall()
-    owner: dict[str, str] = {}  # image key → the word it belongs to: one with a card first
+    # image key → the word whose cards show it
+    owner: dict[str, str] = {}
     for r in rows:
-        if image_exists(r["image_key"]):
+        if r["key_list"] and image_exists(r["image_key"]):
             owner.setdefault(r["image_key"], r["id"])
     have = 0
     for r in rows:
         key, own = r["image_key"], own_image_key(r["lemma"], r["pos"])
+        first_card = r["has_card"] and not r["key_list"]
         exists = image_exists(key)
-        # A word without a card gives up a picture that belongs to another word: when
-        # a list brings it a card later, it needs its own.
-        if key == own or (exists and (r["has_card"] or owner[key] == r["id"])):
-            have += exists
-            continue
-        key = existing_image(r["display"], r["lemma"]) or r["lemma"]
-        if owner.setdefault(key, r["id"]) != r["id"]:
-            key = own
-        conn.execute("UPDATE lexemes SET image_key = ? WHERE id = ?", (key, r["id"]))
-        have += image_exists(key)
+        if key != own and not (exists and (not first_card or owner.setdefault(key, r["id"]) == r["id"])):
+            key = existing_image(r["display"], r["lemma"]) or r["lemma"]
+            if r["has_card"] and owner.setdefault(key, r["id"]) != r["id"]:
+                key = own
+            conn.execute("UPDATE lexemes SET image_key = ? WHERE id = ?", (key, r["id"]))
+            exists = image_exists(key)
+        have += exists
     conn.commit()
     report.detail(f"  images: {have} roots reuse an existing image")
 

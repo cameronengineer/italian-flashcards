@@ -20,6 +20,11 @@ class Pictures(unittest.TestCase):
         self.addCleanup(found.stop)
         lexeme(self.conn, "often", pos="adv", lemma="spesso")
         lexicon._assign_images(self.conn)
+        self.had_card("often")
+
+    def had_card(self, lid):
+        """The first build that gives a word a card records the list it came from."""
+        self.conn.execute("UPDATE lexemes SET key_list='test' WHERE id=?", (lid,))
 
     def key(self, lid):
         return self.conn.execute("SELECT image_key FROM lexemes WHERE id=?", (lid,)).fetchone()[0]
@@ -48,16 +53,27 @@ class Pictures(unittest.TestCase):
     def test_cards_that_already_share_a_picture_keep_it(self):
         lexeme(self.conn, "thick", pos="adj", lemma="spesso")
         self.conn.execute("UPDATE lexemes SET image_key='spesso'")
+        self.had_card("thick")
         lexicon._assign_images(self.conn)
         self.assertEqual((self.key("often"), self.key("thick")), ("spesso", "spesso"))
 
-    def test_a_word_without_a_card_gives_the_picture_up(self):
+    def test_a_film_word_needs_its_own_picture_once_it_gets_a_card(self):
         lexeme(self.conn, "thick", pos="adj", lemma="spesso")
-        self.conn.execute("DELETE FROM list_items WHERE lexeme_id='thick'")
         self.conn.execute("UPDATE lexemes SET image_key='spesso'")
+        self.conn.execute("DELETE FROM list_items WHERE lexeme_id='thick'")
+        lexicon._assign_images(self.conn)
+        self.assertEqual(self.key("thick"), "spesso")
+        self.conn.execute("INSERT INTO list_items(list_id,lexeme_id,rank) VALUES('test','thick',2)")
         lexicon._assign_images(self.conn)
         self.assertEqual(self.key("often"), "spesso")
         self.assertEqual(self.key("thick"), lexicon.own_image_key("spesso", "adj"))
+
+    def test_a_first_card_takes_a_picture_only_a_film_word_has(self):
+        self.conn.execute("UPDATE lexemes SET key_list=NULL")
+        self.conn.execute("DELETE FROM list_items")
+        lexeme(self.conn, "thick", pos="adj", lemma="spesso")
+        lexicon._assign_images(self.conn)
+        self.assertEqual(self.key("thick"), "spesso")
 
     def test_a_words_own_key_survives_while_its_picture_is_missing(self):
         own = lexicon.own_image_key("spesso", "adv")
@@ -79,7 +95,7 @@ class ImagePrompt(unittest.TestCase):
     def test_the_meaning_and_its_hint_decide_not_the_look_of_the_italian(self):
         prompt = codex.image_prompt("il secondo", "second", "noun", "unit of time")
         self.assertIn('"meaning": "second", "hint": "unit of time", "italian": "il secondo"', prompt)
-        self.assertIn("in the sense the hint gives", prompt)
+        self.assertIn("don't draw the hint", prompt)
         self.assertIn("never read it as an English word", prompt)
 
     def test_without_a_hint(self):
