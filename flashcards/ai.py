@@ -29,6 +29,7 @@ which shares the same wait-and-retry gate.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -171,6 +172,21 @@ def classify(message: str, status: int | None = None) -> AIError:
 
 # ── Claude (text / JSON) ──────────────────────────────────────────────────
 
+#: Settings that would send ``claude -p`` to a pay-as-you-go account instead of
+#: the subscription you are logged in with.
+_PAID_API_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+)
+
+
+def subscription_env() -> dict[str, str]:
+    """This process's environment without anything that selects a paid API."""
+    return {k: v for k, v in os.environ.items() if k not in _PAID_API_ENV}
+
 
 def _claude_code(task: Task) -> Any:
     """Run one task through ``claude -p`` (your Claude subscription)."""
@@ -208,6 +224,7 @@ def _claude_code(task: Task) -> Any:
             stop=STOP,
             timeout=task.timeout or cfg.timeout,
             cwd=tempfile.gettempdir(),  # no project CLAUDE.md / settings
+            env=subscription_env(),
         )
     except FileNotFoundError as exc:
         raise AIError(
@@ -223,6 +240,7 @@ def _claude_code(task: Task) -> Any:
     if data.get("is_error") or data.get("subtype") != "success":
         detail = str(data.get("result") or data.get("subtype") or "unknown error")
         raise classify(f"claude -p: {detail[:400]}", data.get("api_error_status"))
+    _count_usage(task.name, data)
     if task.schema is None:
         return (data.get("result") or "").strip()
     out = data.get("structured_output")
@@ -232,6 +250,23 @@ def _claude_code(task: Task) -> Any:
         return json.loads(data.get("result") or "")
     except json.JSONDecodeError as exc:
         raise AIError(f"{task.name}: no structured output in Claude's answer") from exc
+
+
+#: Claude calls made in this process, per task: calls, tokens and seconds, from
+#: ``claude -p``'s own report (cached answers cost nothing and are not counted).
+USAGE: dict[str, dict[str, float]] = {}
+_usage_lock = threading.Lock()
+_USAGE_FIELDS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def _count_usage(task: str, data: dict) -> None:
+    used = data.get("usage") or {}
+    with _usage_lock:
+        row = USAGE.setdefault(task, dict.fromkeys(("calls", *_USAGE_FIELDS, "seconds"), 0))
+        row["calls"] += 1
+        for f in _USAGE_FIELDS:
+            row[f] += used.get(f) or 0
+        row["seconds"] += (data.get("duration_ms") or 0) / 1000
 
 
 # ── Availability gate + concurrency ───────────────────────────────────────

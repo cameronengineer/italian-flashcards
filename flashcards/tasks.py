@@ -84,17 +84,195 @@ FACT_KINDS = ("etymology", "english_link", "false_friend", "culture", "usage")
 
 # ── Quality ────────────────────────────────────────────────────────────────
 
-_AUDIT_RULES = (
-    "correctness: the Italian and English mean the same thing.",
-    "grammar: the Italian is correct — gender, number agreement, conjugation, articles, accents.",
-    "naturalness: both sides read naturally to a native speaker.",
-    "consistency: front, back, labels, details and fact all describe the same item.",
-    "fact (if present): it must be accurate; an invented or doubtful etymology is a fail.",
-    "A fine card is verdict 'pass', severity 0, empty issues and suggestion. Use "
-    "'warn' (severity 1–2) for minor stylistic nits and 'fail' (3–5) for errors "
-    "that would mislead a learner.",
-    "issues: one or two sentences. suggestion: the corrected text when you propose "
-    "a fix, else an empty string.",
+#: Bump when the audit rules below get stricter: every card is then reviewed again.
+#: (A rule that only stops false alarms needs no bump: cards that passed still pass.)
+AUDIT_RULES_VERSION = "1"
+
+#: The deck's deliberate choices, which no audit level may "fix".
+AUDIT_HOUSE_RULES = (
+    "These are deliberate choices, never problems: 'y'all' is the English for plural 'you' "
+    "(voi, vi, vostro); a card teaches only the word's single most common everyday meaning, so "
+    "other meanings are left out on purpose; nouns mostly used in the plural are shown in the "
+    "plural (i soldi = money, gli occhiali = glasses); a Caution line warns about a lookalike "
+    "word; months take no article; 'formal' as the hint of a Lei form; English loanwords used "
+    "in Italian (lo show, il weekend) are real Italian words.",
+    "A word's 'set_by_user' lists what the user chose themself: those are right as they are, so "
+    "never report or change them.",
+    "English must be everyday English a native speaker would use, and a fact must not rest on an "
+    "English word a typical native speaker wouldn't know.",
+    "The English is the most natural, most common translation, even when it looks like the Italian "
+    "(la licenza = licence, reale = real): never report or avoid a lookalike there. The hint must "
+    "not give the answer away: no Italian, no lookalike, no 'sounds like'.",
+    "Accept any IPA that is standard Italian: open or closed e/o and s/z both vary by region. "
+    "Report it only when it belongs to another form or is plainly wrong.",
+    "Cards are short study aids: the English is a prompt, not a full definition, and has no "
+    "full stop. Labels describe the card (part of speech, tense, subject) and are correct.",
+    "A verb form's English may give two renderings ('they find / they are finding'), and adds "
+    "'it' where English needs an object the Italian leaves out (trova! = 'Find it!'). An example "
+    "is a line quoted from a film, with dialect and slang as spoken, and its 'word for word' line "
+    "is deliberately literal: report an example only when it does not use this word (say, another "
+    "part of speech spelled the same: 'vai piano' on il piano = plan), or when its Italian is "
+    "broken: ungrammatical, misspelled or an unnatural word-for-word translation from English "
+    "(some film lines are machine-translated; 'ti ho portato' said to several people). Its text "
+    "can't be edited, only removed.",
+)
+
+AUDIT_FIELDS = ("italian", "english", "hint", "details", "forms", "ipa", "example", "note", "fact")
+
+_AUDIT_VERDICTS = _obj(
+    {
+        "cards": {
+            "type": "array",
+            "items": _obj(
+                {
+                    "id": _STR,
+                    "ok": _BOOL,
+                    "problems": {
+                        "type": "array",
+                        "items": _obj(
+                            {
+                                "field": {"type": "string", "enum": list(AUDIT_FIELDS)},
+                                "issue": _STR,
+                                "severity": {"type": "integer", "minimum": 1, "maximum": 5},
+                            }
+                        ),
+                    },
+                }
+            ),
+        }
+    }
+)
+
+_AUDIT_VERDICT_RULES = (
+    "Return every card id exactly once. A good card is ok=true with no problems.",
+    "Report only real errors that would mislead or confuse a learner, not matters of taste or "
+    "alternative wordings that are also fine. issue: one sentence saying what is wrong and what "
+    "is right. severity: 1 minor, 3 misleading, 5 plainly wrong.",
+    "Each card belongs to a word (its 'word' id); the word's entry says how the word is shown, "
+    "its gender, plural, main meaning and fact, which its cards are built from.",
+)
+
+AUDIT_MEANING = TaskSpec(
+    name="audit_meaning",
+    instruction="Review these Italian flashcards for meaning and English. Return one verdict per card id.",
+    rules=(
+        "The English (with its hint) must mean what the Italian on that card means, in that card's "
+        "form (tense, subject, number, gender), and must lead to this Italian answer rather than "
+        "another common word.",
+        "The English, hint and note must read as natural everyday English; the note, example and "
+        "details must agree with the card.",
+        *_AUDIT_VERDICT_RULES,
+        *AUDIT_HOUSE_RULES,
+    ),
+    schema=_AUDIT_VERDICTS,
+)
+
+AUDIT_ITALIAN = TaskSpec(
+    name="audit_italian",
+    instruction="Review these Italian flashcards for correct Italian. Return one verdict per card id.",
+    rules=(
+        "Check spelling and accents, articles and gender, plurals, agreement in phrases, the verb "
+        "form for the tense and subject on the card's labels, and the IPA.",
+        "The example sentence must be correct, natural Italian, and the fact must be accurate: an "
+        "invented or doubtful etymology or claim is an error.",
+        *_AUDIT_VERDICT_RULES,
+        *AUDIT_HOUSE_RULES,
+    ),
+    schema=_AUDIT_VERDICTS,
+)
+
+#: What the fixer may change. Every change is made at its source, so it fixes the
+#: word on every card built from it (all decks, its noun phrases, its verb forms).
+AUDIT_CHANGES = {
+    "shown": "how the word is shown on its card, with its article (la casa, gli occhiali)",
+    "gender": "the noun's gender: masculine, feminine or both",
+    "plural": "the noun's Italian plural",
+    "english_plural": "the English plural of the noun's meaning",
+    "ipa": "the word's IPA",
+    "meaning": "the English prompt of the word's own card (its main meaning)",
+    "hint": "the short hint under that prompt (empty removes it)",
+    "note": "the usage note on the back of the word's card (empty removes it)",
+    "fact": "the fact on the word's card (empty removes it)",
+    "auxiliary": "the verb's auxiliary for the meaning taught: avere or essere (its compound "
+    "tenses are built from it)",
+    "drop_example": "remove an example sentence that does not use this word in this meaning, or "
+    "whose Italian is broken (value: the reason)",
+    "form_english": "the English prompt of one verb-form or noun-phrase card (give its tense and subject)",
+    "drop_form": "remove one verb-form or noun-phrase card whose Italian is not natural (give its "
+    "tense and subject; value: the reason). If the Italian is natural and only the English is "
+    "awkward, keep the card and fix the English with form_english, using what the phrase "
+    "usually means in Italian (le mie riprese = my footage)",
+}
+
+AUDIT_FIX = TaskSpec(
+    name="audit_fix",
+    instruction="Reviewers reported problems with these Italian flashcards. Decide each problem, "
+    "and write the changes that fix the real ones.",
+    rules=(
+        "decisions: one per problem (by its index). verdict 'fix' when it is a real problem your "
+        "changes fix; 'not_a_problem' when the reviewer is wrong or it is one of the deliberate "
+        "choices; 'cannot_fix' when no allowed change can fix it (for example the picture).",
+        "changes: the allowed changes only — "
+        + "; ".join(f"{k}: {v}" for k, v in AUDIT_CHANGES.items())
+        + ". tense and subject are copied exactly from the card for form_english and drop_form, "
+        "and empty for the others.",
+        "Change only what is wrong, minimally, in the card's own style (short prompts, no full "
+        "stop). Never write Italian in an English field or English in an Italian one.",
+        "feedback (if any) is a checker's verdict on your previous changes: follow it.",
+        *AUDIT_HOUSE_RULES,
+    ),
+    schema=_obj(
+        {
+            "decisions": {
+                "type": "array",
+                "items": _obj(
+                    {
+                        "problem": {"type": "integer", "minimum": 0},
+                        "verdict": {"type": "string", "enum": ["fix", "not_a_problem", "cannot_fix"]},
+                        "reason": _STR,
+                    }
+                ),
+            },
+            "changes": {
+                "type": "array",
+                "items": _obj(
+                    {
+                        "word": _STR,
+                        "change": {"type": "string", "enum": list(AUDIT_CHANGES)},
+                        "tense": _STR,
+                        "subject": _STR,
+                        "value": _STR,
+                    }
+                ),
+            },
+        }
+    ),
+)
+
+AUDIT_CHECK = TaskSpec(
+    name="audit_check",
+    instruction="An editor decided these reported flashcard problems and changed the cards. You "
+    "did not write the changes: check every decision and every change.",
+    rules=(
+        "'after' shows the affected cards as they will read with the changes made.",
+        "A change is ok when it fixes a real problem, is correct Italian and natural English, "
+        "and breaks nothing else. A decision is ok when its verdict is right.",
+        "reason: empty when ok, else one sentence the editor can act on.",
+        "Return every change index and every problem index exactly once.",
+        *AUDIT_HOUSE_RULES,
+    ),
+    schema=_obj(
+        {
+            "changes": {
+                "type": "array",
+                "items": _obj({"index": {"type": "integer", "minimum": 0}, "ok": _BOOL, "reason": _STR}),
+            },
+            "decisions": {
+                "type": "array",
+                "items": _obj({"problem": {"type": "integer", "minimum": 0}, "ok": _BOOL, "reason": _STR}),
+            },
+        }
+    ),
 )
 
 # ── Practice (interactive; never cached) ───────────────────────────────────
@@ -283,8 +461,11 @@ VERB_PROMPTS = TaskSpec(
         "Present: 'we speak / we are speaking'; imperfetto: 'I used to speak / I was speaking'; "
         "passato prossimo: 'I spoke / I have spoken'; futuro: 'I will speak'; condizionale "
         "presente: 'I would speak'; condizionale passato: 'I would have spoken'; presente "
-        "progressivo: 'I am speaking'; imperativo: 'Speak!' (noi: \"Let's speak!\").",
-        "Use the subject in the prompt (I, you, he/she, we, you all, they); for 'Lei' "
+        "progressivo: 'I am speaking'; imperativo: 'Speak!' (noi: \"Let's speak!\"; "
+        'voi: "Speak! (y\'all)"). Name the subject in both renderings.',
+        "Where English needs an object, add it: 'Take it!', 'Invite them!', never a bare 'Take!'.",
+        "Use the subject in the prompt (I, you, he/she, we, y'all, they): plural you is "
+        "always y'all ('y'all speak'); for 'Lei' "
         "imperatives write the command and nothing else — the card adds 'formal'.",
         "Reflexive verbs: reflect it naturally ('I wash myself' / 'I get washed' as fits).",
         "Return EACH requested pair exactly once in prompts OR exclusions. Every exclusion needs a "
@@ -391,62 +572,17 @@ MISTAKE_CARDS = TaskSpec(
 )
 
 
-CARD_AUDITS = TaskSpec(
-    name="card_audits",
-    instruction="Audit these automatically generated Italian flashcards. Return one verdict per card id.",
-    rules=_AUDIT_RULES,
-    schema=_obj(
-        {
-            "cards": {
-                "type": "array",
-                "items": _obj(
-                    {
-                        "id": _STR,
-                        "verdict": {"type": "string", "enum": ["pass", "warn", "fail"]},
-                        "severity": {"type": "integer", "minimum": 0, "maximum": 5},
-                        "categories": {
-                            "type": "array",
-                            "items": {
-                                "type": "string",
-                                "enum": [
-                                    "correctness",
-                                    "grammar",
-                                    "naturalness",
-                                    "consistency",
-                                    "fact",
-                                ],
-                            },
-                        },
-                        "issues": _STR,
-                        "suggestion": _STR,
-                    }
-                ),
-            }
-        }
-    ),
-    timeout=None,  # [ai] timeout
-)
-
-
 CUE_CHECK = TaskSpec(
     name="cue_check",
     instruction="Each flashcard asks the learner to produce the Italian word from its English prompt "
-    "and hint. Rewrite prompts and hints that give the answer away. Return one entry per input id.",
+    "and hint. Rewrite hints that give the answer away. Return one entry per input id.",
     rules=(
-        "A prompt or hint gives the answer away when it offers an English word that looks like the "
-        "Italian answer, as an alternative, in brackets or in the hint (precedence → la precedenza, "
-        "licence → la licenza).",
-        "Remove those look-alikes when another natural translation remains: 'priority (precedence; right "
-        "of way)' → 'priority (right of way)'; 'licence, permit' → 'permit'; 'fight, combat' → 'fight'.",
-        "Keep a look-alike when it is the only natural English for this meaning (nation → la nazione, "
-        "piano (instrument) → il pianoforte), or when the prompt would otherwise point to a different "
-        "word; then return the prompt unchanged.",
-        "The result must still clearly mean this Italian word, not a different one (for categorico, "
-        "'categorical, flat' must not become just 'flat'). The given hint separates this word from "
-        "others with the same English: keep that job, minus any look-alike ('precedence; right of way' "
-        "→ 'right of way').",
-        "english: the prompt to show; hint: the hint to show (at most 4 words, or empty). Never "
-        "include Italian.",
+        "A hint gives the answer away when it offers an English word that looks like the Italian "
+        "answer ('priority', hint 'precedence; right of way' → la precedenza): remove that word "
+        "('right of way').",
+        "The hint separates this word from others with the same English: keep that job.",
+        "english: the prompt, unchanged. It is the most natural English and may look like the Italian.",
+        "hint: the hint to show (at most 4 words, or empty). Never include Italian.",
     ),
     schema=_obj({"cues": {"type": "array", "items": _obj({"id": _STR, "english": _STR, "hint": _STR})}}),
 )
@@ -520,6 +656,32 @@ FACT_CHECK = TaskSpec(
     timeout=None,  # [ai] timeout
 )
 
+
+FILM_LINE = TaskSpec(
+    name="film_line",
+    instruction="These lines come from Italian film subtitles, some of them machine-translated from "
+    "English. Decide for each whether it is good enough to teach a learner Italian. Return one "
+    "entry per input id.",
+    rules=(
+        "ok: true when an Italian could really say the line: grammatical and idiomatic. Slang, "
+        "dialect, dropped words and unfinished sentences of real speech are fine, and so are "
+        "slips of capitals or punctuation that do not confuse.",
+        "ok: false when it is broken: wrong agreement, a wrong person or mood (a bare infinitive for "
+        "a command), a missing or garbled word, two unrelated sentences run together, or an "
+        "expression copied word for word from English that Italians do not use.",
+        "Judge the line alone: a strange subject or missing context is not a fault.",
+        "reason: when ok is false, what is wrong in a few English words; otherwise empty.",
+    ),
+    schema=_obj(
+        {
+            "lines": {
+                "type": "array",
+                "items": _obj({"id": _STR, "ok": {"type": "boolean"}, "reason": _STR}),
+            }
+        }
+    ),
+    timeout=None,  # [ai] timeout
+)
 
 FILM_GLOSS = TaskSpec(
     name="film_gloss",

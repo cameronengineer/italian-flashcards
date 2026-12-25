@@ -6,7 +6,14 @@ import json
 import unicodedata
 
 SIMPLE = {"display", "gender", "plural", "english_plural", "ipa", "etymology"}
-SUPPORTED = SIMPLE | {"forms", "senses", "fact"}
+#: Fields that are not columns of the word: kept out of lexicon/lexemes.jsonl.
+#: All are set by the audit: form_prompts {"tense|subject": English} for verb-form
+#: cards, form_drops {"tense|subject": reason} for forms that are not natural Italian
+#: (a noun phrase's "tense" is its kind and its subject the number: "prep-su|plural"),
+#: dropped_examples [film line, …] that show another word (lexicon.film_examples).
+FORM_FIELDS = {"form_prompts", "form_drops"}
+OUTSIDE_LEXEME = FORM_FIELDS | {"dropped_examples"}
+SUPPORTED = SIMPLE | {"forms", "senses", "fact"} | OUTSIDE_LEXEME
 
 
 def is_human(conn, lexeme_id: str, field: str) -> bool:
@@ -24,6 +31,15 @@ def set_override(conn, lexeme_id, field, value, *, reason="JSONL edit", author="
         raise ValueError(f"{field} must be text or null")
     if field in {"forms", "fact"} and not isinstance(value, dict):
         raise ValueError(f"{field} must be an object")
+    if field == "dropped_examples" and not (
+        isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)
+    ):
+        raise ValueError("dropped_examples must be a list of film lines")
+    if field in FORM_FIELDS and (
+        not isinstance(value, dict)
+        or any(k.count("|") != 1 or not isinstance(v, str) or not v.strip() for k, v in value.items())
+    ):
+        raise ValueError(f'{field} must map "tense|subject" to nonempty text')
     if field == "senses":
         if (
             not isinstance(value, list)
@@ -39,6 +55,26 @@ def set_override(conn, lexeme_id, field, value, *, reason="JSONL edit", author="
         (lexeme_id, field, json.dumps(value, ensure_ascii=False), author, reason),
     )
     return cursor.rowcount > 0
+
+
+def stored_by_audit(conn, lexeme_id, field, value) -> bool:
+    """Whether a value read back from lexicon/lexemes.jsonl is just what the audit
+    stored: then it is not your edit, and stays the audit's to improve."""
+    row = conn.execute(
+        "SELECT value_json FROM overrides WHERE lexeme_id=? AND field=? AND author='audit'",
+        (lexeme_id, field),
+    ).fetchone()
+    if not row:
+        return False
+    old = json.loads(row[0])
+    if field == "fact":
+        return (old.get("text") or "") == ((value or {}).get("text") or "")
+    if field == "senses":
+        keys = ("idx", "prompt", "hint", "register", "note", "also", "source_id", "features")
+        return [[s.get(k) or None for k in keys] for s in old] == [
+            [s.get(k) or None for k in keys] for s in value or []
+        ]
+    return (old or None) == (value or None)
 
 
 def _normal(text):
@@ -164,12 +200,16 @@ def apply(conn, lexeme_id: str | None = None):
             )
         elif field == "senses":
             save_senses(conn, lid, value, "human")
+        elif field in OUTSIDE_LEXEME:
+            apply_form_prompts(conn, lid)
+            continue
         elif field == "fact":
             from .facts import normalise
 
             lemma = conn.execute("SELECT lemma FROM lexemes WHERE id=?", (lid,)).fetchone()[0]
             conn.execute(
-                "INSERT OR REPLACE INTO word_facts(word,has_fact,kind,fact,confidence,model) VALUES(?,?,?,?,?,?)",
+                # 'keep': a corrected fact needs no further fact check.
+                "INSERT OR REPLACE INTO word_facts(word,has_fact,kind,fact,confidence,model,checked) VALUES(?,?,?,?,?,?,'keep')",
                 (
                     normalise(lemma),
                     bool(value.get("text")),
@@ -184,3 +224,65 @@ def apply(conn, lexeme_id: str | None = None):
         )
         prov[field] = "human"
         conn.execute("UPDATE lexemes SET provenance=? WHERE id=?", (json.dumps(prov, sort_keys=True), lid))
+
+
+def phrase_changes(conn, field: str) -> dict[tuple[str, str, str], str]:
+    """The audit's changes to noun-phrase cards: (word id, kind, number) → the
+    English ("form_prompts") or why the phrase was dropped ("form_drops")."""
+    out = {}
+    for lid, value in conn.execute("SELECT lexeme_id, value_json FROM overrides WHERE field=?", (field,)):
+        for key, text in json.loads(value).items():
+            kind, number = key.split("|")
+            if "-" in kind:
+                out[lid, kind, number] = text
+    return out
+
+
+def own_facts(conn) -> dict[str, dict]:
+    """word id → its corrected fact, shaped like a ``word_facts`` row.
+
+    ``word_facts`` holds one fact per spelling, so ci (us) and ci (there) share
+    a row there; a word's own correction always goes before the shared row. A
+    fact that was taken off reads as dropped.
+    """
+    out = {}
+    for lid, value in conn.execute("SELECT lexeme_id, value_json FROM overrides WHERE field='fact'"):
+        v = json.loads(value)
+        out[lid] = {
+            "kind": v.get("kind"),
+            "fact": v.get("text"),
+            "confidence": v.get("confidence", 1),
+            "checked": "keep" if v.get("text") else "drop",
+            "checked_text": None,
+        }
+    return out
+
+
+def apply_form_prompts(conn, lexeme_id: str) -> None:
+    """Put the audit's corrections to a verb's forms back over whatever Claude last
+    wrote: corrected English prompts, and forms dropped as not natural Italian."""
+    stored = {
+        r[0]: json.loads(r[1])
+        for r in conn.execute(
+            "SELECT field, value_json FROM overrides WHERE lexeme_id=? AND field IN ('form_prompts','form_drops')",
+            (lexeme_id,),
+        )
+    }
+    for key, english in stored.get("form_prompts", {}).items():
+        tense, person = key.split("|")
+        conn.execute(
+            "UPDATE form_prompts SET english=? WHERE lexeme_id=? AND tense=? AND person=?",
+            (english, lexeme_id, tense, person),
+        )
+    if stored.get("form_drops"):
+        sense = conn.execute(
+            "SELECT source_id FROM senses WHERE lexeme_id=? AND active=1 ORDER BY idx LIMIT 1", (lexeme_id,)
+        ).fetchone()
+        for key, reason in stored["form_drops"].items():
+            tense, person = key.split("|")
+            if "-" in tense:  # a noun phrase: read by notes.nphrase_notes
+                continue
+            conn.execute(
+                "INSERT OR REPLACE INTO form_exclusions(lexeme_id,tense,person,source_id,reason) VALUES(?,?,?,?,?)",
+                (lexeme_id, tense, person, sense[0] if sense else None, reason),
+            )

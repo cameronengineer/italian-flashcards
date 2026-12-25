@@ -216,9 +216,11 @@ def generate_audio_per_deck(
 ) -> dict:
     """Up to ``per_deck`` new audio files for every deck (study order within
     each deck) — spreads a small daily budget across all decks."""
+    from ..decks import matches
+
     with closing(connect()) as conn:
         available = [r[0] for r in conn.execute("SELECT DISTINCT deck FROM v4_notes ORDER BY deck")]
-        decks = [d for d in available if not decks or any(d == p or d.startswith(p + "::") for p in decks)]
+        decks = [d for d in available if not decks or any(matches(d, p) for p in decks)]
     totals = {"generated": 0, "failed": 0}
     for deck in decks:
         remaining = None if limit is None else limit - totals["generated"] - totals["failed"]

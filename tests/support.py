@@ -36,7 +36,7 @@ def lexeme(conn, lid="x", *, status="ready", pos="noun", lemma="casa", forms=Non
         ),
     )
     conn.execute(
-        "INSERT OR IGNORE INTO lists(id,kind,title,deck,settings) VALUES('test','csv','Test','Italian::Test','{\"shareable\":true}')"
+        "INSERT OR IGNORE INTO lists(id,kind,title,deck,settings) VALUES('test','csv','Test','Cam''s Decks - Italiano Test','{\"shareable\":true}')"
     )
     conn.execute(
         "INSERT INTO list_items(list_id,lexeme_id,rank,raw,hint) VALUES('test',?,1,?,'house')", (lid, lemma)
@@ -52,7 +52,7 @@ def desired(conn, *, key="vocab:x:0", ready=True):
     fields.update(Key=key, Italian="casa", English="house", Recognition="1", Production="1")
     conn.execute(
         "INSERT INTO v4_notes(key,lexeme_id,card_type,deck,fields_json,fields_hash,tags,sort_order,ready) VALUES(?,?,?,?,?,?,?,?,?)",
-        (key, "x", "vocab", "Italian::Test", json.dumps(fields), "h", "fc::owned", 1, ready),
+        (key, "x", "vocab", "Cam's Decks - Italiano Test", json.dumps(fields), "h", "fc::owned", 1, ready),
     )
     conn.commit()
     return fields

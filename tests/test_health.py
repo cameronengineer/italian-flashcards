@@ -45,11 +45,11 @@ class AnkiActionTests(unittest.TestCase):
 class NewCardQueueTests(unittest.TestCase):
     def test_reports_what_comes_next_and_the_deck_options(self):
         cards = {
-            1: (5, "Italian::Movies::Le otto montagne", "Recognition"),
-            2: (6, "Italian::Movies::Le otto montagne", "Recognition"),
-            3: (7, "Italian::CILS::A1", "Recognition"),
-            4: (7, "Italian::CILS::A1", "Production"),
-            9: (900, "Italian::CILS::B2", "Production"),
+            1: (5, "Cam's Decks - Italiano Movies Le otto montagne", "Recognition"),
+            2: (6, "Cam's Decks - Italiano Movies Le otto montagne", "Recognition"),
+            3: (7, "Cam's Decks - Italiano CILS A1", "Recognition"),
+            4: (7, "Cam's Decks - Italiano CILS A1", "Production"),
+            9: (900, "Cam's Decks - Italiano CILS B2", "Production"),
         }
 
         def invoke(action, **params):
@@ -58,8 +58,11 @@ class NewCardQueueTests(unittest.TestCase):
                 return [c for c, (_due, _deck, t) in cards.items() if t == template]
             if action == "cardsInfo":
                 return [{"cardId": c, "due": cards[c][0], "deckName": cards[c][1]} for c in params["cards"]]
+            if action == "deckNames":  # no parent "Italian" deck: the options come from our decks
+                return ["Default", "ZCam's Decks - Old"] + sorted({deck for _due, deck, _t in cards.values()})
             if action == "getDeckConfig":
-                return {"name": "Italian flashcards", "newGatherPriority": 1, "newSortOrder": 0,
+                assert params["deck"].startswith("Cam's Decks - Italiano "), params
+                return {"id": 7, "name": "Italian flashcards", "newGatherPriority": 1, "newSortOrder": 0,
                         "new": {"bury": True}, "rev": {"bury": True}}  # fmt: skip
             raise AssertionError(action)
 
@@ -68,12 +71,13 @@ class NewCardQueueTests(unittest.TestCase):
         self.assertEqual(result["waiting"], {"Italian → English": 3, "English → Italian": 2})
         self.assertEqual(result["next_4_by_position"], {"Italian → English": 3, "English → Italian": 1})
         self.assertEqual(
-            result["next_by_deck"]["Italian::Movies::Le otto montagne"],
+            result["next_by_deck"]["Cam's Decks - Italiano Movies Le otto montagne"],
             {"Italian → English": 2, "English → Italian": 0},
         )
         options = result["italian_deck_options"]
         self.assertEqual(options["new_card_gather_order"], "Ascending position")
         self.assertEqual(options["new_card_sort_order"], "Card type, then order gathered")
+        self.assertEqual(options["decks_on_another_preset"], [])
 
 
 class CensusTests(unittest.TestCase):

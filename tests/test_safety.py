@@ -13,11 +13,11 @@ class ReconcileTests(unittest.TestCase):
         c = database(self)
         lexeme(c)
         f = desired(c)
-        old = reconcile.AnkiNote(10, "vocab:x:2", {}, [], [100], {"Italian::Test"})
+        old = reconcile.AnkiNote(10, "vocab:x:2", {}, [], [100], {"Cam's Decks - Italiano Test"})
         plan = reconcile.Plan(
             add=[
                 {
-                    "deckName": "Italian::Test",
+                    "deckName": "Cam's Decks - Italiano Test",
                     "modelName": reconcile.MODEL_NAME,
                     "fields": f,
                     "tags": ["fc::owned"],
@@ -217,9 +217,9 @@ class GenerationTests(unittest.TestCase):
 class BatchedRetirementTests(unittest.TestCase):
     def test_owned_predecessors_are_deleted_regardless_of_history_but_foreign_notes_stay(self):
         c = database(self)
-        free = reconcile.AnkiNote(10, "vocab:a:2", {}, [], [100], {"Italian::Test"})
-        studied = reconcile.AnkiNote(11, "vocab:b:2", {}, [], [110], {"Italian::Test"})
-        foreign = reconcile.AnkiNote(12, "vocab:c:2", {}, [], [120], {"Italian::Test"})
+        free = reconcile.AnkiNote(10, "vocab:a:2", {}, [], [100], {"Cam's Decks - Italiano Test"})
+        studied = reconcile.AnkiNote(11, "vocab:b:2", {}, [], [110], {"Cam's Decks - Italiano Test"})
+        foreign = reconcile.AnkiNote(12, "vocab:c:2", {}, [], [120], {"Cam's Decks - Italiano Test"})
         plan = reconcile.Plan(retire=[free, studied, foreign])
         plan.retire_dependencies.update({10: None, 11: None, 12: None})
         calls = []
@@ -239,7 +239,7 @@ class BatchedRetirementTests(unittest.TestCase):
             if action == "getReviewsOfCards":
                 return {}
             if action == "getDecks":
-                return {"Italian::Test": [100, 110], "ZCam's Decks - Old": [120]}
+                return {"Cam's Decks - Italiano Test": [100, 110], "ZCam's Decks - Old": [120]}
             return []
 
         with (

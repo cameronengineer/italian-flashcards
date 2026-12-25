@@ -12,7 +12,10 @@
 #   movie    Italian subtitles (.srt) — see inputs/movies/<slug>/
 #
 # Optional per list: deck, type (the type pill), facts (default true),
-# recognition_only (default false), disabled.
+# recognition_only (default false), examples_only (default false: the list's
+# lines are used as examples on other decks' cards, but it has no cards or
+# deck of its own), decks_by_pos (a deck per part of speech: noun, verb,
+# adj …; the rest go to the list's deck), disabled.
 
 [[list]]
 id = "eight-mountains"
@@ -21,7 +24,9 @@ optional = true
 shareable = false
 title = "Le otto montagne (2022)"
 path = "movies/eight-mountains/subs.it.srt"
-deck = "Italian::Movies::Le otto montagne"
+# No cards of its own: its lines appear as examples on other decks' cards.
+examples_only = true
+deck = "Cam's Decks - Italiano Movies Le otto montagne"
 recognition_only = true
 
 [[list]]
@@ -31,7 +36,9 @@ optional = true
 shareable = false
 title = "Benvenuti al Sud (2010)"
 path = "movies/benvenuti-al-sud/subs.it.srt"
-deck = "Italian::Movies::Benvenuti al Sud"
+# No cards of its own: its lines appear as examples on other decks' cards.
+examples_only = true
+deck = "Cam's Decks - Italiano Movies Benvenuti al Sud"
 recognition_only = true
 
 [[list]]
@@ -39,35 +46,35 @@ id = "cils-a1"
 kind = "cils"
 title = "CILS A1"
 path = "cils/cils_a1.csv"
-deck = "Italian::CILS::A1"
+deck = "Cam's Decks - Italiano CILS A1"
 
 [[list]]
 id = "cils-a2"
 kind = "cils"
 title = "CILS A2"
 path = "cils/cils_a2.csv"
-deck = "Italian::CILS::A2"
+deck = "Cam's Decks - Italiano CILS A2"
 
 [[list]]
 id = "cils-b1"
 kind = "cils"
 title = "CILS B1"
 path = "cils/cils_b1.csv"
-deck = "Italian::CILS::B1"
+deck = "Cam's Decks - Italiano CILS B1"
 
 [[list]]
 id = "cils-b2"
 kind = "cils"
 title = "CILS B2"
 path = "cils/cils_b2.csv"
-deck = "Italian::CILS::B2"
+deck = "Cam's Decks - Italiano CILS B2"
 
 [[list]]
 id = "numbers"
 kind = "numbers"
 title = "Numbers"
 path = "italian_numbers.csv"
-deck = "Italian::Basics::Numbers"
+deck = "Cam's Decks - Italiano Numeri"
 type = "number"
 facts = false
 # Number cards go into Anki without waiting for their picture; it's added once drawn.
@@ -78,7 +85,7 @@ id = "fluent-forever"
 kind = "csv"
 title = "Fluent Forever 625"
 path = "fluentforever/fluentforever_625.csv"
-deck = "Italian::Core::Fluent Forever 625"
+deck = "Cam's Decks - Italiano Fluent Forever 625 Words"
 type = "core word"
 
 [[list]]
@@ -86,10 +93,25 @@ id = "frequency"
 kind = "subtlex"
 title = "Most frequent words"
 path = "freqdic/subtlex-it.cleaned.csv"
-deck = "Italian::Frequency"
+# Adverbs stay in the list's own deck; nouns, verbs and adjectives each have one.
+deck = "Cam's Decks - Italiano Avverbi"
+decks_by_pos = { noun = "Cam's Decks - Italiano Sostantivi", verb = "Cam's Decks - Italiano Verbi Infinito", adj = "Cam's Decks - Italiano Aggettivi" }
 # The N most frequent of each (the file has ~960 verbs, ~4,000 nouns, ~1,090
 # adjectives, ~280 adverbs). Raising one adds cards; lowering one retires them.
 verb_limit = 1000            # all of them (the last are ~3 per million words)
 noun_limit = 2000            # down to ~7 per million words ("sms", "asino" at 2,500)
 adjective_limit = 800        # down to ~3.5 per million words ("imprevedibile")
 adverb_limit = 200           # down to "gravemente"
+
+[[list]]
+id = "frequency-all"
+kind = "subtlex"
+title = "Most frequent words (all)"
+path = "freqdic/subtlex-it.cleaned.csv"
+# The same words as "frequency" (keep the limits equal), all in one deck: nouns,
+# verbs, adjectives and adverbs together, alongside the four decks above.
+deck = "Cam's Decks - Italiano Frequency"
+verb_limit = 1000
+noun_limit = 2000
+adjective_limit = 800
+adverb_limit = 200

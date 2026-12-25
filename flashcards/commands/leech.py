@@ -16,6 +16,8 @@ leech again only by failing again, not because of its old history.
 
 from __future__ import annotations
 
+from ..decks import matches
+
 import json
 import time
 
@@ -61,7 +63,7 @@ def _mark_released(conn, cards) -> None:
 
 def _decks(deck: str | None, owned) -> list[str]:
     decks = {d for n in owned for d in n.decks}
-    return sorted(d for d in decks if deck is None or d == deck or d.startswith(deck + "::"))
+    return sorted(d for d in decks if deck is None or matches(d, deck))
 
 
 def _failures_at_tail(reviews: list[tuple[int, int]]) -> int:
@@ -238,9 +240,7 @@ def doctor(
 
     print_banner("leech doctor — memory aids for cards you keep failing")
     strip = lambda v: _html.unescape(_re.sub(r"<[^>]+>", " ", v or "")).strip()  # noqa: E731
-    owned = [
-        n for n in _owned() if deck is None or any(d == deck or d.startswith(deck + "::") for d in n.decks)
-    ]
+    owned = [n for n in _owned() if deck is None or any(matches(d, deck) for d in n.decks)]
     ids = {n.note_id for n in owned}
     chosen = [n for n in invoke("findNotes", query="tag:leech") if n in ids][:limit]
     if dry_run:

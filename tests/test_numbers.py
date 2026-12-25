@@ -65,3 +65,22 @@ class NumberSourceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnkiWebAutoplayTests(unittest.TestCase):
+    """On AnkiWeb, which never autoplays, every pipeline card plays its recording."""
+
+    def test_every_pipeline_deck_and_only_on_ankiweb(self):
+        from flashcards import notes
+
+        self.assertEqual(notes.AUTOPLAY_PREFIX, "Cam's Decks - Italiano ")
+        recognition, production = notes.TEMPLATES
+        # Word first: plays on the front; number first: plays below the answer line.
+        self.assertIn('data-side="question"', recognition["Front"])
+        self.assertIn('data-side="answer"', production["Back"])
+        self.assertNotIn("fc-autoplay", production["Front"])
+        self.assertNotIn("fc-autoplay", recognition["Back"])
+        for template in (recognition["Front"], production["Back"]):
+            self.assertIn('data-deck="{{Deck}}"', template)
+            self.assertIn("(ankiweb|ankiuser)", template)
+            self.assertIn('var prefix = "Cam\'s Decks - Italiano ";', template)

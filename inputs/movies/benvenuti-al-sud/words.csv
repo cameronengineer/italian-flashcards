@@ -128,6 +128,7 @@ resolved,trasferimento,noun,7,0:03:28,trasferimento,Che cos'è? - Nessun trasfer
 resolved,diventare,verb,7,0:04:16,diventa diventerai diventare,"diventerai un avvocato, Sposarsi e comprare una casa",0:04:16
 resolved,lavorare,verb,7,0:05:11,lavorare lavoriamo lavorato,"Lavoriamo all'ufficio postale, non la CIA!",0:05:11
 resolved,cercare,verb,7,0:07:17,cercando cerca cercata,Un ragazzo cerca di essere educato!,0:34:08
+resolved,quale,pron,7,0:07:20,quale qual,Non riesco a vedere un blasted .... - Quale gesso?,0:21:51
 resolved,aspettare,verb,7,0:07:23,aspetta aspettare aspettarti aspettiamo,Riguarda il tuo trasferimento. - Fagli aspettare un momento.,0:07:23
 resolved,favore,noun,7,0:08:28,favore,"Signor direttore, signore ... - Ciao, per favore, vieni.",0:12:17
 resolved,domani,adv,7,0:42:52,domani,"Ci vediamo domani. - No, dobbiamo portarti dentro.",0:42:52
@@ -162,7 +163,6 @@ resolved,quel,det,5,0:05:35,quel quei,Devo ottenere quel lavoro. - Abbassa la vo
 resolved,regista,noun,5,0:05:45,regista,L'ha preso l'altro regista. - È un ladro.,0:24:00
 resolved,morto,adj,5,0:06:05,morto,"Se lo scoprono, sei morto.",0:06:05
 resolved,parte,noun,5,0:06:50,parte parti,"I bambini, l'area per le coppie è dall'altra parte",0:06:50
-resolved,quale,pron,5,0:07:20,quale,Non riesco a vedere un blasted .... - Quale gesso?,0:21:51
 resolved,tempo,noun,5,0:08:34,tempo,Da quanto tempo sei stato disabilitato?,0:08:34
 resolved,idiota,adj,5,0:10:35,idiota,Non sono amico di un idiota chi gioca handicappato.,0:10:35
 resolved,dopo,adv,5,0:13:26,dopo,Perché non le parli di questo? - Dopo.,1:32:04
@@ -395,7 +395,6 @@ resolved,violento,adj,2,0:15:29,violenta violento,"Una morte violenta, o di cole
 resolved,disgustoso,adj,2,0:15:37,disgustoso,"Il bagno è intasato, niente acqua, è disgustoso!",1:21:40
 resolved,appetito,noun,2,0:15:45,appetito,Buon appetito.,0:15:45
 resolved,temperatura,noun,2,0:15:53,temperature temperatura,"Temperature superiori a 35 ° C: febbre, shock, meningite ...",0:15:53
-resolved,qual,adj,2,0:16:00,qual,"Qual è la differenza tra ""nor-d"" e ""north""?",0:34:02
 resolved,fortuna,noun,2,0:16:20,fortuna,Per fortuna era un no milanese!,1:10:03
 resolved,piede,noun,2,0:16:47,piedi,"È una trappola per topi, quindi non mordono i piedi.",0:16:47
 resolved,protezione,noun,2,0:16:53,protezione,"È la protezione solare SPF 50, usalo specialmente ...",0:16:53
@@ -618,7 +617,7 @@ resolved,fastidio,noun,1,0:10:19,fastidio,Non ti darò più fastidio.,0:10:19
 resolved,disturbo,noun,1,0:10:22,disturbo,Nessun disturbo. Addio.,0:10:22
 resolved,completamente,adv,1,0:10:30,completamente,Ne sei completamente fuori.,0:10:30
 resolved,sospeso,adj,1,0:10:54,sospeso,Sono stato sospeso? - Peggio.,0:10:54
-resolved,leggere,adj,1,0:11:27,leggeri,"Non ho vestiti leggeri, o dove dormire",0:11:27
+resolved,leggero,adj,1,0:11:27,leggeri,"Non ho vestiti leggeri, o dove dormire",0:11:27
 resolved,minimo,noun,1,0:11:52,minimo,Minimo - Due anni a Napoli!,0:11:52
 resolved,grave,adj,1,0:11:54,gravi,"È o il Sud, o licenziato per reati gravi!",0:11:54
 resolved,licenziare,verb,1,0:11:54,licenziato,"È o il Sud, o licenziato per reati gravi!",0:11:54
@@ -728,7 +727,7 @@ resolved,camino,noun,1,0:29:21,camino,L'avrei messo lì. - Quello è lo sfiato d
 resolved,sfiatare,verb,1,0:29:21,sfiato,L'avrei messo lì. - Quello è lo sfiato del camino.,0:29:21
 resolved,sporcare,verb,1,0:29:28,sporcare,Non volevo sporcare nulla.,0:29:28
 resolved,bozza,noun,1,0:29:35,bozza,C'era una bozza.,0:29:35
-resolved,mal,noun,1,0:29:47,mal,Vuole il tè. - Hai un mal di pancia?,0:29:47
+resolved,male,noun,1,0:29:47,mal,Vuole il tè. - Hai un mal di pancia?,0:29:47
 resolved,pancia,noun,1,0:29:47,pancia,Vuole il tè. - Hai un mal di pancia?,0:29:47
 resolved,cura,noun,1,0:29:55,cura,Mi prenderò cura di lui.,0:29:55
 resolved,tanto,adv,1,0:30:40,tanto,"Così tanto, non c'è bisogno,",0:30:40

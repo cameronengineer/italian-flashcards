@@ -35,13 +35,14 @@ from .pool import STOP
 from .settings import settings
 from .facts import normalise as fact_key
 from .italian import definite_article, gives_away, with_article
-from .planning import study_order, full_form_verbs, verb_forms
-from .lexicon import film_examples, film_line_key, image_exists
+from .planning import CARD_ROOTS, study_order, full_form_verbs, verb_forms
+from .lexicon import film_examples, film_line_key, image_exists, tidy_line
 from .tasks import (
     CUE_CHECK,
     DISAMBIGUATE,
     FACT_CHECK,
     FILM_GLOSS,
+    FILM_LINE,
     LEXEME_ENRICH,
     NOUN_NUMBER,
     PHRASE_ENRICH,
@@ -178,9 +179,7 @@ def plan(conn):
         selected=generation_verbs
         | {
             r[0]
-            for r in conn.execute(
-                "SELECT id FROM lexemes WHERE ignored IS NULL AND id IN (SELECT lexeme_id FROM list_items)"
-            )
+            for r in conn.execute(f"SELECT id FROM lexemes WHERE ignored IS NULL AND id IN ({CARD_ROOTS})")
         },
         senses={r[0] for r in conn.execute("SELECT DISTINCT lexeme_id FROM senses WHERE active=1")},
         dictionary=kaikki.version(),
@@ -192,7 +191,7 @@ def plan(conn):
         _plan_verb_prompts,
         _plan_mistake_images,
         _plan_cue_groups,
-        _plan_film_glosses,
+        _plan_film_lines,
         _plan_fact_checks,
         _plan_noun_numbers,
         _plan_cue_checks,
@@ -233,7 +232,8 @@ def _plan_words_and_images(conn, p: "_Planning") -> None:
         p.added,
         p.enqueue,
     )
-    for lx in conn.execute("SELECT * FROM lexemes WHERE id IN (SELECT lexeme_id FROM list_items)").fetchall():
+    # Words with cards only: a word that is just in a film (examples_only) gets no AI work.
+    for lx in conn.execute(f"SELECT * FROM lexemes WHERE id IN ({CARD_ROOTS})").fetchall():
         # An ignored word has no cards, but is asked again when the task changes
         # (a stronger model may disagree with a weaker one).
         if lx["id"] not in selected and not lx["ignored"]:
@@ -289,12 +289,31 @@ def _plan_verb_prompts(conn, p: "_Planning") -> None:
     for vid in generation_verbs:
         lx = conn.execute("SELECT * FROM lexemes WHERE id=?", (vid,)).fetchone()
         if lx["status"] == "ready" and vid not in unsettled and verb_forms(lx):
+            payload = _verb_payload(conn, lx)
             added["verb_prompts"] += enqueue(
                 "verb_prompts",
                 vid,
                 order.get(vid, 1 << 29),
-                _verb_payload(conn, lx),
+                payload,
+                reopen=not _verb_answer_stored(conn, vid, payload["source_id"]),
             )
+
+
+def _verb_answer_stored(conn, vid: str, source_id: str | None) -> bool:
+    """Whether the verb's prompts (or exclusions) are stored for the meaning the
+    cards use now. Cards only take prompts written for the active meaning, so a
+    finished job whose answer sits under an older meaning ID (a meaning
+    re-imported under a new ID) is reopened, or its form cards would wait forever."""
+    if source_id is None:
+        return True  # no meaning yet: nothing to match, and the job waits for one
+    return (
+        conn.execute(
+            "SELECT 1 FROM form_prompts WHERE lexeme_id=? AND source_id=? "
+            "UNION ALL SELECT 1 FROM form_exclusions WHERE lexeme_id=? AND source_id=? LIMIT 1",
+            (vid, source_id, vid, source_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def _plan_mistake_images(conn, p: "_Planning") -> None:
@@ -353,12 +372,15 @@ def _plan_cue_groups(conn, p: "_Planning") -> None:
         )
 
 
-def _plan_film_glosses(conn, p: "_Planning") -> None:
-    """Word-for-word English for the film line each card shows (one job per line)."""
+def _plan_film_lines(conn, p: "_Planning") -> None:
+    """For the film line each card shows (one job per line): whether its Italian
+    is sound, then its word-for-word English. A broken line is never shown again:
+    the next plan checks the word's next line."""
     order, selected, added, enqueue = p.order, p.selected, p.added, p.enqueue
     # Word-for-word English for the film line each card shows (one job per distinct
     # line). Every line is planned, so a task_version bump redoes the glosses too.
     glossed = {r[0] for r in conn.execute("SELECT key FROM film_glosses")}
+    checked = {r[0] for r in conn.execute("SELECT key FROM film_lines")}
     lines: dict[str, tuple[str, int]] = {}
     for lid, ctx in film_examples(conn).items():
         key = film_line_key(ctx["example"])
@@ -367,6 +389,11 @@ def _plan_film_glosses(conn, p: "_Planning") -> None:
             if key not in lines or pri < lines[key][1]:
                 lines[key] = (ctx["example"], pri)
     for key, (line, pri) in lines.items():
+        added["film_line"] += enqueue(
+            "film_line", key, pri, {"id": key, "italian": tidy_line(line)}, reopen=key not in checked
+        )
+        if key not in checked:
+            continue
         # reopen: a finished job whose gloss has gone missing is redone.
         added["film_gloss"] += enqueue(
             "film_gloss", key, pri, {"id": key, "italian": line}, reopen=key not in glossed
@@ -767,6 +794,11 @@ def _check_film_gloss(payload, item):
         raise ValueError("Word-for-word gloss must cover every word of the line, in order")
 
 
+def _check_film_line(payload, item):
+    if not item["ok"] and not item["reason"].strip():
+        raise ValueError("A broken film line needs its reason")
+
+
 def _check_fact(payload, item):
     if item["verdict"] == "fix" and not 0 < len(item["text"].strip()) <= 300:
         raise ValueError("A fixed fact needs its corrected text (at most 300 characters)")
@@ -877,6 +909,7 @@ def _store_verb_prompts(conn, payload, item, model):
         "INSERT INTO form_prompts(lexeme_id,tense,person,english,source_id) VALUES(?,?,?,?,?)",
         [(item["id"], pr["tense"], pr["person"], pr["english"].strip(), source_id) for pr in item["prompts"]],
     )
+    overrides.apply_form_prompts(conn, item["id"])  # prompts the audit corrected stay corrected
 
 
 def _store_cue_group(conn, payload, item, model):
@@ -891,6 +924,13 @@ def _store_film_gloss(conn, payload, item, model):
     conn.execute(
         "INSERT OR REPLACE INTO film_glosses(key, italian, words, model) VALUES(?,?,?,?)",
         (item["id"], payload["italian"], json.dumps(item["words"], ensure_ascii=False), model),
+    )
+
+
+def _store_film_line(conn, payload, item, model):
+    conn.execute(
+        "INSERT OR REPLACE INTO film_lines(key, italian, ok, reason, model) VALUES(?,?,?,?,?)",
+        (item["id"], payload["italian"], int(item["ok"]), item["reason"].strip() or None, model),
     )
 
 
@@ -1051,6 +1091,17 @@ KINDS: dict[str, JobKind] = {
             _store_cue_group,
         ),
         JobKind(
+            "film_line",
+            "film line check",
+            "line checks",
+            40,
+            FILM_LINE,
+            "lines",
+            "lines",
+            _check_film_line,
+            _store_film_line,
+        ),
+        JobKind(
             "film_gloss",
             "film line",
             "film lines",
@@ -1123,7 +1174,7 @@ def _wave_text(wave) -> list[str]:
 
 
 def _label(conn, kind, jobs) -> str:
-    if kind == "film_gloss":
+    if kind in ("film_gloss", "film_line"):
         return report.plural(len(jobs), "line")
     if kind == "fact_check":
         return ", ".join(j["subject"] for j in jobs[:3]) + (f" +{len(jobs) - 3}" if len(jobs) > 3 else "")

@@ -14,6 +14,32 @@ guesses; they do not establish a token's meaning in an individual film line.
 The current CSV does not record the earlier AI correction pass as a per-row
 patch history, so retain the file and its hash when reproducing a run.
 
+Hand corrections made since (only `dom_pos` / `dom_lemma`; rows are never
+deleted, because the subtitle lemmatizer reads every row and the row order is
+the frequency rank):
+
+| Wordform(s) | Was | Now | Why |
+|---|---|---|---|
+| qual | ADJ qual | PRO quale | short form of the pronoun quale |
+| pur, ben, ancor, or, mal | pur, ben, ancor, or, mal | pure, bene, ancora, ora, male | short forms of words already in the list |
+| baby | ADJ baby | FW baby | English, as in "ciao baby" |
+| falla | VER fallare | VER fare | fa' + la ("falla finita", "falla entrare") |
+| accorge | VER accorgere | VER accorgersi | used only as accorgersi |
+| imbattuto | VER imbattere | VER imbattersi | used only as imbattersi |
+| arrabbiare, arrabbi, arrabbia | VER arrabbiare | VER arrabbiarsi | the everyday verb is arrabbiarsi |
+| arrendo, arrendi | VER arrendere | VER arrendersi | the everyday verb is arrendersi |
+| Merlino | NOM merlino | NPR merlino | the name Merlin |
+| gii | VER gire | NPR gii | not a word in use |
+| risiamo | VER riessere | VER essere | ri- + siamo ("ci risiamo") |
+| affar | VER affarsi | NOM affare | short form of affare ("un affar serio") |
+| addice | VER addire | NPR addice | only the literary set phrase "si addice", not a verb to learn |
+| retro | ADJ retro | NOM retro | "sul retro" (the back); the style is spelled retrò |
+| incazzare | VER incazzare | VER incazzarsi | the everyday verb is incazzarsi |
+
+How a few other words are shown (un po', incinta, granché, le mutande, and
+the article on loanwords such as lo show) is set as human edits in
+`lexicon/lexemes.jsonl`, not here.
+
 ## Source
 
 The underlying data comes from the SUBTLEX-IT project:
