@@ -89,7 +89,10 @@ def logged_in() -> bool:
     return out.returncode == 0 and "not logged in" not in text
 
 
-def image_prompt(italian: str, meaning: str, pos: str | None) -> str:
+def image_prompt(italian: str, meaning: str, pos: str | None, hint: str | None = None) -> str:
+    """What Codex is asked to draw: the English meaning, narrowed by the card's hint
+    (iron: metal; second: unit of time). Italian words that look English or have
+    other meanings (il water, la spina) must not decide the picture."""
     style = STYLE
     if pos == "num":
         subject = f"the number {meaning}"
@@ -104,7 +107,13 @@ def image_prompt(italian: str, meaning: str, pos: str | None) -> str:
             f"the single letter {meaning} drawn as a friendly graphic is the only text allowed; no words, captions,",
         )
     else:
-        subject = f"the meaning described by this JSON data: {json.dumps({'italian': italian, 'meaning': meaning, 'pos': pos}, ensure_ascii=False)}"
+        word = {"meaning": meaning, "hint": hint, "italian": italian, "pos": pos}
+        data = json.dumps({k: v for k, v in word.items() if v}, ensure_ascii=False)
+        subject = (
+            f"the English meaning in this JSON data: {data}. Draw that meaning only"
+            f"{', in the sense the hint gives' if hint else ''}. The Italian word is there for reference: "
+            "never read it as an English word it looks like, and ignore any other meanings it has"
+        )
         if pos in ("conj", "prep", "pron", "article", "adv", "intj", "phrase"):
             subject += " (an abstract idea: show a simple scene or symbol that suggests it)"
     return (
@@ -178,7 +187,13 @@ def _run(prompt: str, dest: Path, timeout: int) -> bool:
 
 
 def generate(
-    image_key: str, italian: str, meaning: str, pos: str | None, *, timeout: int | None = None
+    image_key: str,
+    italian: str,
+    meaning: str,
+    pos: str | None,
+    hint: str | None = None,
+    *,
+    timeout: int | None = None,
 ) -> Path:
     """Generate the image for ``image_key`` (skips if it already exists)."""
     dest = IMAGE_DIR / f"{md5_hex(image_key.strip())}.png"
@@ -188,7 +203,7 @@ def generate(
         return dest
     if stopped():
         raise ImagesStopped(stopped())
-    prompt = image_prompt(italian, meaning, pos)
+    prompt = image_prompt(italian, meaning, pos, hint)
     try:
         gate.call(lambda: _run(prompt, dest, timeout or settings.images.codex_timeout))
     except ImagesStopped as exc:

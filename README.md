@@ -289,7 +289,7 @@ Durable jobs in study order (the film's words first):
 | facts (`fact_check`) | Re-read each fun fact shown on a card: keep it, fix it (cut a wrong or obscure claim) or drop it. English words in a fact must be ones a typical native speaker knows. New facts are checked automatically. |
 | film lines (`film_line`, `film_gloss`) | Check each film line a card would show, once: subtitles are often machine-translated, so broken Italian is never shown and the word's next line (up to five more are kept) is tried. A sound line then gets its word-for-word English. |
 | cue groups (`disambiguate`) | Compare words sharing an English prompt, adding distinguishing hints. Alternatives are accepted only if correct for the specific hint. One group is a comparison of several words, not another word or another card. |
-| images | Codex draws one flat, text-free illustration per root; every card of that root uses it. Existing images are reused, never deleted. |
+| images | Codex draws one flat, text-free illustration per root, from its English meaning and hint; every card of that root uses it. Existing images are reused, never deleted. A new word spelled like another (*spesso* = often / thick) gets a picture of its own, and a card whose picture is being replaced keeps the old one until the new one exists. |
 
 Up to `[ai] concurrency` (4) Claude batches run at once. Claude's usage limit
 stops Claude for the rest of the run (see above). A logged-out CLI or an outage

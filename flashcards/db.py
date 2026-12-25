@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS form_exclusions (
     source_id TEXT, reason TEXT NOT NULL, PRIMARY KEY(lexeme_id,tense,person)
 );
 CREATE TABLE IF NOT EXISTS word_facts (
-    word           TEXT PRIMARY KEY,      -- facts.normalise(word)
+    word           TEXT PRIMARY KEY,      -- facts.row_key: the spelling, or the lexeme id of a word that shares it
     has_fact       INTEGER NOT NULL,
     kind           TEXT,                  -- tasks.FACT_KINDS
     fact           TEXT,
