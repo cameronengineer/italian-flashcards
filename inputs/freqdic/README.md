@@ -27,6 +27,7 @@ the frequency rank):
 | accorge | VER accorgere | VER accorgersi | used only as accorgersi |
 | imbattuto | VER imbattere | VER imbattersi | used only as imbattersi |
 | arrabbiare, arrabbi, arrabbia | VER arrabbiare | VER arrabbiarsi | the everyday verb is arrabbiarsi |
+| fidare, fido, fidi, fida, fidarmi, … | VER fidare | VER fidarsi | the everyday verb is fidarsi (di qualcuno), which already had cards |
 | arrendo, arrendi | VER arrendere | VER arrendersi | the everyday verb is arrendersi |
 | Merlino | NOM merlino | NPR merlino | the name Merlin |
 | gii | VER gire | NPR gii | not a word in use |
