@@ -74,14 +74,18 @@ def run(*, limit: int = 20) -> int:
                         "detail": f"{issues} → {doubts}".strip(" →"),
                     }
                 )
+        # A fact kept under a word's own id (facts.row_key) is listed under the word.
+        word = "coalesce((SELECT display FROM lexemes WHERE id = f.word), f.word)"
         for f in conn.execute(
-            "SELECT word, fact, confidence FROM word_facts WHERE has_fact = 1 AND confidence < ?",
+            f"SELECT {word} AS word, fact, confidence FROM word_facts f WHERE has_fact = 1 AND confidence < ?",
             (settings.facts.min_confidence,),
         ):
             items.append(
                 {"kind": "hidden fact", "italian": f["word"], "detail": f"{f['confidence']:.2f}: {f['fact']}"}
             )
-        for f in conn.execute("SELECT word, fact FROM word_facts WHERE has_fact = 1 AND checked = 'drop'"):
+        for f in conn.execute(
+            f"SELECT {word} AS word, fact FROM word_facts f WHERE has_fact = 1 AND checked = 'drop'"
+        ):
             items.append({"kind": "dropped fact", "italian": f["word"], "detail": f["fact"]})
         for j in conn.execute("SELECT kind, subject, error FROM ai_jobs WHERE status = 'failed'"):
             lx = conn.execute("SELECT lemma FROM lexemes WHERE id = ?", (j["subject"],)).fetchone()

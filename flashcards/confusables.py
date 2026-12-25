@@ -15,6 +15,9 @@ determiner and *mio* the adjective) or are a male / female pair
 (*il ragazzo* / *la ragazza*) get no box, and neither does a word that is
 simply a verb's own noun or participle (*il ricordo* / *ricordo*, *ferito*).
 Boxes go on the answer side only, so they never give the answer away.
+
+``tell_apart`` is the other direction: one English prompt that several cards
+answer with different Italian (*I know* = so / conosco).
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
+
+from .italian import jaro, plain
 
 #: At most this many other words in one box (in alphabetical order).
 MAX_SHOWN = 4
@@ -48,11 +53,14 @@ class Form:
     """An inflected form of a word that has a card (*sono* of essere).
 
     ``kind`` is "plural" or "adjective" (a noun's plural, an adjective's
-    forms), "present" or "participle" (a verb's)."""
+    forms), "present" or "participle" (a verb's). ``english`` is what this form
+    means where the word's own English would be wrong: *signore* is ladies, not
+    madam."""
 
     form: str
     owner: str  # Word.id
     kind: str = "present"
+    english: str = ""
 
     @property
     def of_verb(self) -> bool:
@@ -243,6 +251,7 @@ def find(words: list[Word], forms: list[Form] = ()) -> dict[str, dict[str, list[
         form = f.form.strip().lower()
         if not owner or not form or not _SINGLE.fullmatch(form) or form == bare(owner.italian):
             continue
+        named = f"form of {bare(owner.italian)} ({_first_meaning(f.english or owner.english)})"
         if form in by_bare:  # a word with its own card is compared as a word
             for w in by_bare[form]:
                 # ferito (injured) is just ferire's participle used as an adjective;
@@ -250,23 +259,11 @@ def find(words: list[Word], forms: list[Form] = ()) -> dict[str, dict[str, list[
                 if f.of_verb and ((f.kind == "participle" and w.pos == "adj") or related(w, owner)):
                     continue
                 if w.id != owner.id:
-                    flag(
-                        w,
-                        "same",
-                        form,
-                        f"form of {bare(owner.italian)} ({_first_meaning(owner.english)})",
-                        owner.english,
-                    )
+                    flag(w, "same", form, named, owner.english)
             continue
         for w in by_key.get(lookalike_key(form), []):
             if w.id != owner.id and bare(w.italian) != form:
-                flag(
-                    w,
-                    "lookalike",
-                    form,
-                    f"form of {bare(owner.italian)} ({_first_meaning(owner.english)})",
-                    owner.english,
-                )
+                flag(w, "lookalike", form, named, owner.english)
 
     out = {}
     for wid, boxes in found.items():
@@ -300,3 +297,87 @@ def box_html(boxes: dict[str, list[tuple[str, str]]]) -> str:
             f'<div class="caution {kind}"><span class="caution-title">{_TITLES[kind]}</span>{body}</div>'
         )
     return "".join(parts)
+
+
+# ── One English prompt, several Italian answers ────────────────────────────
+
+_PARTICLES = "to|for|of|at|in|on|with|about|from|by"
+_OPTIONAL_PARTICLE = re.compile(rf"\(({_PARTICLES})\)")
+
+
+def front(english: str, hint: str, labels: str) -> tuple:
+    """What a learner reads on an English → Italian front, equal for fronts that
+    ask the same thing: "I knew / I used to know" and "I used to know / I knew",
+    "I will wait (for)" and "I will wait for"."""
+    english = _OPTIONAL_PARTICLE.sub(r"\1", " ".join(english.lower().split()))
+    return frozenset(e.strip(" !?.") for e in english.split(" / ")), hint.lower(), labels
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One of the cards with the same front, and what is stored about its word."""
+
+    id: str  # the word's id
+    italian: str  # this card's answer (conosco)
+    lemma: str  # the word (conoscere)
+    prompt: str  # the word card's English
+    hints: tuple[str, ...] = ()  # short cues for the word, best first
+    also: str = ""  # other words its card accepts ("la macchina, la vettura")
+
+    def accepts(self, other: Answer) -> bool:
+        return bare(other.lemma) in {bare(word) for word in re.split(r"[,;/]", self.also) if word.strip()}
+
+
+def bracketed(prompt: str) -> str:
+    """The part of a prompt that says which meaning: "a fact" in "to know (a fact)",
+    but nothing in "to wait (for)"."""
+    inside = re.search(r"\(([^)]+)\)", _OPTIONAL_PARTICLE.sub("", prompt))
+    return inside[1].strip() if inside else ""
+
+
+def _resembles(english: str, lemma: str) -> bool:
+    """Does an English text hold a word that looks like the Italian (sign /
+    significare, zone / zona)? Stricter than ``italian.gives_away``: a missing
+    hint can be written, an answer shown on the front can't be unseen."""
+    for word in re.findall(r"[a-z]{4,}", plain(english)):
+        for it in re.findall(r"[a-z]{4,}", plain(lemma)):
+            same = 0
+            while same < min(len(word), len(it)) and word[same] == it[same]:
+                same += 1
+            if (same >= 3 and same * 2 > min(len(word), len(it))) or jaro(word, it) >= 0.85:
+                return True
+    return False
+
+
+def _without_answer(hint: str, lemma: str) -> str:
+    """The hint without the parts that look like the answer ("of words, signs" →
+    "of words" for significare)."""
+    if not _resembles(hint, lemma):
+        return hint
+    return ", ".join(p.strip() for p in re.split(r"[,;]", hint) if not _resembles(p, lemma))
+
+
+def tell_apart(answers: list[Answer]) -> tuple[dict[str, str], dict[str, list[str]], list[str]]:
+    """For cards with the same front: word id → the hint its card needs, word id →
+    the other cards' Italian it also accepts, and the ids left without a hint.
+
+    Two words that accept each other (*l'auto* / *la macchina*) need no hint:
+    both are right. Any other word needs one that says something the other
+    cards don't: *restare* "remain" says nothing next to *stare* "remain"."""
+    hints, also, left = {}, {}, []
+    for a in answers:
+        others = [o for o in answers if o.id != a.id and o.italian != a.italian]
+        accepted = [o for o in others if a.accepts(o)]
+        if accepted:
+            also[a.id] = sorted({o.italian for o in accepted})
+        rivals = [o for o in others if not (a.accepts(o) and o.accepts(a))]
+        if not rivals:
+            continue
+        said = set().union(*(_tokens(" ".join((o.prompt, *o.hints))) for o in rivals))
+        usable = (_without_answer(h, a.lemma) for h in a.hints)
+        hint = next((h for h in usable if _tokens(h) - said), None)
+        if hint:
+            hints[a.id] = hint
+        else:
+            left.append(a.id)
+    return hints, also, left

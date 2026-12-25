@@ -154,7 +154,7 @@ class Run:
 def publish(run: Run, conn, *, final: bool = False) -> str:
     """Push what's ready to Anki; returns a one-line result."""
     from . import backup, notes, reconcile
-    from .anki import invoke
+    from .anki import AnkiUnreachable, invoke
 
     if not run.options.on("publish"):
         return "skipped (publish is switched off for this run)"
@@ -167,15 +167,23 @@ def publish(run: Run, conn, *, final: bool = False) -> str:
         invoke("version")
     except RuntimeError:
         return "Anki isn't open — skipped (open Anki, then run again)"
-    if not run.anki_backed_up:
-        # Once per run, before the first change: every deck, note, card and review.
-        saved = backup.anki_snapshot(invoke("getActiveProfile"))
-        run.anki_backed_up = True
-        if saved:
-            report.line(f"Anki backed up → backups/anki/{saved.name} (all decks + review history)")
     t = time.monotonic()
     try:
+        if not run.anki_backed_up:
+            # Once per run, before the first change: every deck, note, card and review.
+            saved = backup.before_anki(invoke("getActiveProfile"))
+            run.anki_backed_up = True
+            report.line(f"Anki backed up → backups/anki/{saved.name} (all decks + review history)")
+            t = time.monotonic()
         plan = reconcile.run(conn, allow_retire=not run.options.keep_old)
+    except AnkiUnreachable as exc:
+        # Anki was busy or closed part-way: the next sync of this run starts afresh
+        # and finds what was already added. Claude and the audio go on meanwhile.
+        run.signature = None
+        if final:
+            run.code = 1
+            return f"stopped: {exc}"
+        return "Anki stopped answering — trying again at the next sync"
     except RuntimeError as exc:
         run.publishing = False
         run.code = 1
@@ -651,6 +659,10 @@ def run(options) -> int:
             report.line(publish(this, conn, final=True))
             export(this, conn)
             facts = conclude(this, conn)
+        from . import backup
+
+        if copied := backup.mirror():
+            report.item("second copy", copied)
         print_summary(this, facts)
         this.code = exit_code(this)
         return this.code

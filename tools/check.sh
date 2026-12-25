@@ -1,0 +1,30 @@
+#!/bin/bash
+# Format the code, then run every test and the linter in Docker, at the same time.
+# Only the code goes into the container: never the database, the media or the decks.
+set -eu
+cd "$(dirname "$0")/.."
+image=flashcards-checks
+docker="docker --context ${DOCKER_CONTEXT_NAME:-desktop-linux}"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+$docker build -q -t "$image" -f tools/Dockerfile . >/dev/null
+$docker run --rm -v "$PWD/flashcards:/app/flashcards" -v "$PWD/tests:/app/tests" \
+    "$image" ruff format -q flashcards tests
+
+# git's view of the working tree: tracked files plus new ones that aren't ignored.
+git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
+    if [ -e "$f" ]; then printf '%s\0' "$f"; fi
+done >"$work/files"
+COPYFILE_DISABLE=1 tar --no-xattrs --null -T "$work/files" -cf "$work/code.tar"
+
+run() { $docker run --rm -v "$work/code.tar:/code.tar:ro" "$image" sh -c "tar -xf /code.tar && $1"; }
+run "python -m unittest discover -s tests -t ." >"$work/tests" 2>&1 &
+tests=$!
+run "ruff check . && ruff format --check flashcards tests" >"$work/lint" 2>&1 &
+lint=$!
+code=0
+wait $tests || code=1
+wait $lint || code=1
+cat "$work/tests" "$work/lint"
+exit $code

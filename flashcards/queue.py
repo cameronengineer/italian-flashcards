@@ -33,7 +33,7 @@ from .assets import record
 from .ai import AI, AIUnavailable, AIResponseError, LimitReached, gate, limit_reached
 from .pool import STOP
 from .settings import settings
-from .facts import normalise as fact_key
+from .facts import normalise as fact_key, row_key as fact_row_key
 from .italian import definite_article, gives_away, with_article
 from .planning import CARD_ROOTS, study_order, full_form_verbs, verb_forms
 from .lexicon import film_examples, film_line_key, image_exists, tidy_line
@@ -137,6 +137,33 @@ def _gloss_edited(before: dict, payload: dict) -> bool:
     )
 
 
+def _fact_moved(before: dict, payload: dict) -> bool:
+    """Does a checked fact now belong to another word with its spelling (saggio: the
+    essay, then wise)? "Not about this word" was said of the other one. A corrected
+    article or meaning changes one of the two, another word both."""
+    return all(before.get(k) != payload[k] for k in ("italian", "meaning"))
+
+
+def _upgrade_fingerprints(conn, version: str | None) -> None:
+    """A new fingerprint formula: record every job's fingerprint again without reopening
+    it. They are made from the inputs stored with each job, so an input that changes
+    in the same run still counts. (Older versions' stored inputs can't be compared.)"""
+    jobs = conn.execute("SELECT id, kind, payload FROM ai_jobs WHERE fingerprint IS NOT NULL").fetchall()
+    conn.executemany(
+        "UPDATE ai_jobs SET fingerprint=? WHERE id=?",
+        [
+            (
+                _fingerprint(j["kind"], json.loads(j["payload"]))
+                if version == "3" and j["payload"] and j["kind"] in KINDS
+                else None,
+                j["id"],
+            )
+            for j in jobs
+        ],
+    )
+    conn.execute("INSERT OR REPLACE INTO metadata VALUES('fingerprint_version',?)", (FINGERPRINT_VERSION,))
+
+
 def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
     fingerprint = _fingerprint(kind, payload)
     previous = conn.execute("SELECT * FROM ai_jobs WHERE kind=? AND subject=?", (kind, subject)).fetchone()
@@ -147,10 +174,14 @@ def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
             (kind, subject, priority, encoded, fingerprint),
         )
         return True
+    also = KINDS[kind].reopens
     changed = previous["fingerprint"] is not None and (
         previous["fingerprint"] != fingerprint
-        or (
-            encoded != previous["payload"] and _gloss_edited(json.loads(previous["payload"] or "{}"), payload)
+        or bool(
+            also
+            and previous["payload"]
+            and encoded != previous["payload"]
+            and also(json.loads(previous["payload"]), payload)
         )
     )
     # ``reopen`` revives finished work whose output went missing; it never
@@ -205,11 +236,7 @@ def plan(conn):
     planner asks for any more is cancelled."""
     stored = conn.execute("SELECT value FROM metadata WHERE key='fingerprint_version'").fetchone()
     if not stored or stored[0] != FINGERPRINT_VERSION:
-        # New fingerprint formula: re-record every job's fingerprint without reopening it.
-        conn.execute("UPDATE ai_jobs SET fingerprint=NULL")
-        conn.execute(
-            "INSERT OR REPLACE INTO metadata VALUES('fingerprint_version',?)", (FINGERPRINT_VERSION,)
-        )
+        _upgrade_fingerprints(conn, stored[0] if stored else None)
     generation_verbs = full_form_verbs(conn)
     p = _Planning(
         conn,
@@ -468,10 +495,11 @@ def _plan_fact_checks(conn, p: "_Planning") -> None:
     # Every fact shown on a card is checked once (again whenever its text changes).
     min_confidence = settings.facts.min_confidence
     checks = {}
+    own = {r[0] for r in conn.execute("SELECT word FROM word_facts WHERE word IN (SELECT id FROM lexemes)")}
     for lx in conn.execute(
         "SELECT id, lemma, display FROM lexemes WHERE ignored IS NULL AND id IN (SELECT lexeme_id FROM list_items)"
     ).fetchall():
-        key = fact_key(lx["lemma"])
+        key = lx["id"] if lx["id"] in own else fact_key(lx["lemma"])
         if lx["id"] in selected and lx["id"] not in unsettled and key not in checks:
             checks[key] = lx
     for f in conn.execute(
@@ -789,7 +817,7 @@ def _apply_lexeme(conn, word, model):
         conn.execute(
             "INSERT OR REPLACE INTO word_facts(word,has_fact,kind,fact,confidence,model) VALUES(?,?,?,?,?,?)",
             (
-                fact_key(lx["lemma"]),
+                fact_row_key(conn, lx["id"], lx["lemma"]),
                 has,
                 f.get("kind") if has else None,
                 f.get("text") if has else None,
@@ -1122,6 +1150,8 @@ class JobKind:
     #: The inputs its answer depends on: a finished job is asked again only when one of
     #: these changes. Payload keys, or a function of the payload; empty = all of them.
     depends_on: object = ()
+    #: (last payload, payload) -> bool: a change that only shows by comparing the two.
+    reopens: object = None
 
     @property
     def text(self) -> bool:
@@ -1143,6 +1173,7 @@ KINDS: dict[str, JobKind] = {
             _check_word,
             _store_word,
             depends_on=_word_question,
+            reopens=_gloss_edited,
         ),
         JobKind(
             "phrase_enrich",
@@ -1155,6 +1186,7 @@ KINDS: dict[str, JobKind] = {
             _check_phrase,
             _store_phrase,
             depends_on=("id",),
+            reopens=_gloss_edited,
         ),
         JobKind(
             "verb_prompts",
@@ -1214,6 +1246,7 @@ KINDS: dict[str, JobKind] = {
             _check_fact,
             _store_fact_check,
             depends_on=("id", "fact"),
+            reopens=_fact_moved,
         ),
         JobKind(
             "noun_number",
@@ -1333,7 +1366,7 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     with lock:
         lx = conn.execute("SELECT * FROM lexemes WHERE id = ?", (job["subject"],)).fetchone()
         sense = conn.execute(
-            "SELECT prompt FROM senses WHERE lexeme_id = ? AND active=1 ORDER BY idx", (job["subject"],)
+            "SELECT prompt, hint FROM senses WHERE lexeme_id = ? AND active=1 ORDER BY idx", (job["subject"],)
         ).fetchone()
         hint = conn.execute(
             "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL", (job["subject"],)
@@ -1341,14 +1374,15 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     if not lx:
         return False
     meaning = (sense[0] if sense else None) or (hint[0] if hint else None) or lx["lemma"]
-    dest = codex.generate(lx["image_key"] or lx["lemma"], lx["display"] or lx["lemma"], meaning, lx["pos"])
+    word = (lx["display"] or lx["lemma"], meaning, lx["pos"], sense["hint"] if sense else None)
+    dest = codex.generate(lx["image_key"] or lx["lemma"], *word)
     with lock:
         record(
             conn,
             dest,
             subject=lx["id"],
             kind="image",
-            spec={"prompt": codex.image_prompt(lx["display"] or lx["lemma"], meaning, lx["pos"])},
+            spec={"prompt": codex.image_prompt(*word)},
         )
         conn.commit()
     return True

@@ -314,9 +314,12 @@ class OutputTests(unittest.TestCase):
             patch.object(cli, "_conn", return_value=c),
             patch.object(notes, "build"),
             patch.object(lexicon, "export_jsonl"),
+            patch("flashcards.anki.invoke", return_value="User 1"),
+            patch("flashcards.backup.before_anki") as backed_up,
             patch.object(reconcile, "run", return_value=reconcile.Plan(rejected=["vocab:x:0"])),
         ):
             self.assertEqual(cli.cmd_apply(SimpleNamespace(allow_retire=False)), 2)
+        backed_up.assert_called_once_with("User 1")
 
     def test_invalid_run_configuration_stops_before_work(self):
         from flashcards import backup

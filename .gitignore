@@ -74,3 +74,6 @@ lexicon/.exported.sha256
 
 # Sanitised public decks (tools/build_site.py), uploaded as GitHub release assets.
 dist/
+
+# Working copies of helper sessions
+.claude/worktrees/

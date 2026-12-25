@@ -292,7 +292,7 @@ Durable jobs in study order (the film's words first):
 | facts (`fact_check`) | Re-read each fun fact shown on a card: keep it, fix it (cut a wrong or obscure claim) or drop it. English words in a fact must be ones a typical native speaker knows. New facts are checked automatically. |
 | film lines (`film_line`, `film_gloss`) | Check each film line a card would show, once: subtitles are often machine-translated, so broken Italian is never shown and the word's next line (up to five more are kept) is tried. A sound line then gets its word-for-word English. |
 | cue groups (`disambiguate`) | Compare words sharing an English prompt, adding distinguishing hints. Alternatives are accepted only if correct for the specific hint. One group is a comparison of several words, not another word or another card. |
-| images | Codex draws one flat, text-free illustration per root; every card of that root uses it. Existing images are reused, never deleted. |
+| images | Codex draws one flat, text-free illustration per root, from its English meaning and hint; every card of that root uses it. Existing images are reused, never deleted. A new word spelled like another (*spesso* = often / thick) gets a picture of its own, and a card whose picture is being replaced keeps the old one until the new one exists. |
 
 Up to `[ai] concurrency` (4) Claude batches run at once. Claude's usage limit
 stops Claude for the rest of the run (see above). A logged-out CLI or an outage
@@ -343,6 +343,14 @@ side (`confusables.py`, worked out on every run, no AI):
 Same-meaning pairs (*il tavolo* / *la tavola*), male / female pairs
 (*il ragazzo* / *la ragazza*) and a verb's own noun or participle
 (*il ricordo* / *ricordo*, *ferito*) get no box.
+
+The other way round, one English prompt can want different Italian: "I know" is
+*so* or *conosco*. Verb forms, noun phrases and cognates that share a front get
+their word's own hint ("a fact" / "a person, place"), as long as it says
+something the other card doesn't and doesn't look like the answer. When two
+words accept each other (their `also`: *l'auto* / *la macchina*), the back says
+so instead ("also: quella macchina"). No other card changes, and a hint written
+on a word later reaches its cards on the next run.
 
 | Card type | Deck |
 |---|---|
@@ -474,6 +482,10 @@ backs up the whole Anki collection — every deck, note, card and review, withou
 media — to `backups/anki/` (newest 5, plus the first of each of the last 14 days; restore by quitting Anki and putting the
 unzipped `collection.anki2` back in your profile folder). One run at a time (`database.sqlite.lock`).
 
+Those copies are on the same disk as everything else. Set `[backups] mirror_dir` in
+`settings.toml` to a folder on another disk (or a synced one) and each run also keeps a copy
+of the backups, the audio and the pictures there.
+
 To go back to a database backup, copy it over `database.sqlite` while nothing is running
 (delete `database.sqlite-wal` and `database.sqlite-shm` if they are there) and run
 `./run.sh`. Your own edits in `lexicon/lexemes.jsonl` are kept, even those made
@@ -503,7 +515,8 @@ collection and its media into an appropriate profile while Anki is closed.
 `--rehash` verifies every file's bytes again. Audio is checksum-verified, not
 fully decoded. The inventory never removes or repairs originals.
 
-Tests: `.venv/bin/python -m unittest discover -s tests -t .`
+Checks: `tools/check.sh` formats the code, then runs every test and the linter in Docker
+(`tools/Dockerfile`; the database, media and decks never go into the container).
 
 Dictionary data: [Wiktionary](https://en.wiktionary.org) via
 [kaikki.org](https://kaikki.org), CC BY-SA 4.0 (see `lexicon/README.md`).
