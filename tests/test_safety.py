@@ -69,18 +69,18 @@ class ReconcileTests(unittest.TestCase):
             ["fc::owned", "leech", "list::new", "personal"],
         )
 
-    def test_unknown_v4_blocks_model_changes(self):
+    def test_unknown_notes_of_our_type_are_not_ours(self):
         c = database(self)
         lexeme(c)
         f = desired(c)
         note = reconcile.AnkiNote(10, f["Key"], f, [], [100], {"Other"})
-        conflicts = []
+        foreign = []
         with (
             patch.object(reconcile, "invoke", return_value=[reconcile.MODEL_NAME]),
             patch.object(reconcile, "_notes", return_value=[note]),
         ):
-            self.assertEqual(reconcile.owned_notes(c, conflicts=conflicts), [])
-        self.assertTrue(conflicts)
+            self.assertEqual(reconcile.owned_notes(c, foreign=foreign), [])
+        self.assertEqual(foreign, [note])
 
 
 class GenerationTests(unittest.TestCase):

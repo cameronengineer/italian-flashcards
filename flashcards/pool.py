@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import signal
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, Iterator, TypeVar
@@ -12,6 +15,24 @@ R = TypeVar("R")
 #: Set on Ctrl-C so long waits (e.g. the AI layer's "Claude unavailable"
 #: pause) end immediately instead of holding the process open.
 STOP = threading.Event()
+
+
+def stop_on_hangup() -> None:
+    """Closing the terminal window (or ``kill``) stops a run the way Ctrl-C does.
+
+    By default either would end Python at once and leave the Claude and Codex
+    processes it started, which run in their own groups, working on your plans.
+    """
+
+    def stop(signum, _frame):
+        STOP.set()
+        if signum == signal.SIGHUP:  # the terminal is gone: printing would fail
+            sys.stdout = sys.stderr = open(os.devnull, "w")  # noqa: SIM115
+        raise KeyboardInterrupt
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGHUP, stop)
+        signal.signal(signal.SIGTERM, stop)
 
 
 def run_pool(

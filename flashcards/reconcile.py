@@ -74,6 +74,7 @@ class Plan:
     waiting: int = 0
     media: set[str] = field(default_factory=set)
     present: set[str] = field(default_factory=set)  # v4 keys already in Anki
+    skipped: list[str] = field(default_factory=list)  # notes left as they are, and why
 
     retire_dependencies: dict[int, tuple[str, str] | None] = field(default_factory=dict)
     retirement_reasons: dict[int, str] = field(default_factory=dict)
@@ -83,6 +84,7 @@ class Plan:
     suspend: list[int] = field(default_factory=list)
     profile: str = ""
     v4: dict[str, AnkiNote] = field(default_factory=dict)  # owned notes as read at planning
+    away: list[AnkiNote] = field(default_factory=list)  # ours, in another deck now: not touched
     # results of apply
     added: int = 0
     retired: int = 0
@@ -106,6 +108,7 @@ class Plan:
             f"{len(self.rejected):,} rejected by Anki" if self.rejected else "",
             f"{self.suspended:,} newly suspended cards (history kept)" if self.suspended else "",
             f"{self.resumed:,} dormant cards activated" if self.resumed else "",
+            f"{len(self.skipped):,} notes left alone ({self.skipped[0]})" if self.skipped else "",
         ]
         return " · ".join(p for p in parts if p) or "up to date"
 
@@ -129,6 +132,18 @@ def _notes(query: str, key_field: str) -> list[AnkiNote]:
 _CARD_INFO = ("ord", "type", "queue", "due", "interval", "lapses", "reps")
 
 
+def _card_info(cards, *fields: str) -> dict[int, dict]:
+    """card id → the ``fields`` asked for, of the cards Anki still has.
+
+    Without ``fields`` AnkiConnect renders both sides of every card, which takes
+    seven times as long and is most of a sync that changes nothing."""
+    out = {}
+    for group in chunks(list(cards), 1000):
+        found = invoke("cardsInfo", cards=group, fields=["cardId", *fields])
+        out.update({c["cardId"]: c for c in found if c})
+    return out
+
+
 def _suspend_active(plan):
     """Suspend with a fresh state and deck check; report only actual changes."""
     active = []
@@ -136,9 +151,9 @@ def _suspend_active(plan):
         decks = invoke("getDecks", cards=group)
         owned = {c for deck, cs in decks.items() if deck_owned(deck) for c in cs}
         active.extend(
-            c["cardId"]
-            for c in invoke("cardsInfo", cards=group)
-            if c and c["cardId"] in owned and c.get("queue") is not None and c["queue"] != -1
+            cid
+            for cid, c in _card_info(group, "queue").items()
+            if cid in owned and c.get("queue") is not None and c["queue"] != -1
         )
     if active:
         if not invoke("suspend", cards=active):
@@ -170,6 +185,8 @@ def _sync_dormancy(conn, plan, note_of):
         for cid, nid in json.loads(row[0] if row else "{}").items()
         if nid not in plan.removed_ids
     }
+    if not managed and not any(wanted.values()):
+        return  # nothing is dormant, and nothing was
     notes = {}
     for group in chunks(sorted(wanted), 500):
         notes.update({n["noteId"]: n for n in invoke("notesInfo", notes=group) if n})
@@ -179,9 +196,7 @@ def _sync_dormancy(conn, plan, note_of):
             card_modes[cid] = (nid, wanted[nid])
             if "leech" in note.get("tags", []):
                 protected.add(cid)
-    before = {}
-    for group in chunks(sorted(card_modes), 500):
-        before.update({c["cardId"]: c for c in invoke("cardsInfo", cards=group) if c})
+    before = _card_info(sorted(card_modes), "queue")
     suspend, resume = [], []
     for cid, (nid, dormant) in card_modes.items():
         state = before.get(cid, {})
@@ -202,9 +217,7 @@ def _sync_dormancy(conn, plan, note_of):
     for action, ids in (("suspend", suspend), ("unsuspend", resume)):
         for group in chunks(ids, 500):
             invoke(action, cards=group)
-    changed = {}
-    for group in chunks(suspend + resume, 500):
-        changed.update({c["cardId"]: c for c in invoke("cardsInfo", cards=group) if c})
+    changed = _card_info(suspend + resume, *_CARD_INFO)
     if any(changed.get(cid, {}).get("queue") != -1 for cid in suspend) or any(
         changed.get(cid, {}).get("queue", -1) == -1 for cid in resume
     ):
@@ -243,9 +256,7 @@ def _load(note_ids: list[int], key_field: str) -> list[AnkiNote]:
         for deck, cs in invoke("getDecks", cards=chunk).items():
             for c in cs:
                 deck_of[c] = deck
-    info = {}
-    for chunk in chunks(cids, 500):
-        info.update({c["cardId"]: c for c in invoke("cardsInfo", cards=chunk) if c})
+    info = _card_info(cids, *_CARD_INFO)
     for n in out:
         n.decks = {deck_of.get(c, "") for c in n.cards}
         n.cards_info = {c: {k: info[c].get(k) for k in _CARD_INFO} for c in n.cards if c in info}
@@ -264,29 +275,34 @@ def _media_names(fields: dict) -> set[str]:
     return set(_IMG.findall(text)) | set(_SND.findall(text))
 
 
-def owned_notes(conn, *, conflicts=None):
-    """Return only notes proven owned; unknown v4 notes block model changes."""
+def owned_notes(conn, *, away: list[AnkiNote] | None = None, foreign: list[AnkiNote] | None = None):
+    """The notes proven to be the pipeline's. The others are left as they are:
+
+    ``away``: ours, but not all in the pipeline's decks just now (a custom study
+    deck holds a card, or you moved it), or a second copy of a note;
+    ``foreign``: notes of our note type that the pipeline did not make.
+    """
     desired = {r[0] for r in conn.execute("SELECT key FROM v4_notes")}
     identities = {
         r["key"]: r["note_id"] for r in conn.execute("SELECT key,note_id FROM identity WHERE kind='v4'")
     }
-    result = []
-    seen = set()
+    result: dict[str, AnkiNote] = {}
+    away = [] if away is None else away
+    foreign = [] if foreign is None else foreign
     if MODEL_NAME not in invoke("modelNames"):
-        return result
-    for n in _notes(V4_QUERY, "Key"):
-        if n.key in seen:
-            if conflicts is not None:
-                conflicts.append(f"Duplicate v4 Key {n.key}")
-            continue
-        seen.add(n.key)
-        valid = bool(n.key) and bool(n.decks) and all(deck_owned(d) for d in n.decks)
-        valid = valid and (identities.get(n.key) == n.note_id or (OWNER_TAG in n.tags and n.key in desired))
-        if valid:
-            result.append(n)
-        elif conflicts is not None:
-            conflicts.append(f"Unowned v4 note {n.note_id} ({n.key}); model changes would affect it")
-    return result
+        return []
+    # The recorded note goes before a second copy with the same key.
+    for n in sorted(_notes(V4_QUERY, "Key"), key=lambda n: identities.get(n.key) != n.note_id):
+        ours = identities.get(n.key) == n.note_id or (OWNER_TAG in n.tags and n.key in desired)
+        if not n.key or not ours:
+            # Added by a sync that was interrupted before recording it, for a card
+            # that has changed since: tagged, but no longer wanted.
+            (away if n.key and OWNER_TAG in n.tags else foreign).append(n)
+        elif n.key in result or not n.decks or not all(deck_owned(d) for d in n.decks):
+            away.append(n)
+        else:
+            result[n.key] = n
+    return list(result.values())
 
 
 def build_plan(conn: sqlite3.Connection, *, anki_media: set[str]) -> Plan:
@@ -302,13 +318,28 @@ def build_plan(conn: sqlite3.Connection, *, anki_media: set[str]) -> Plan:
         if row["ready"] and reasons(conn, row["key"], row["lexeme_id"], json.loads(row["fields_json"])):
             row["ready"] = False
     plan.waiting = sum(not r["ready"] for r in desired.values())
-    plan.v4 = v4 = {n.key: n for n in owned_notes(conn, conflicts=plan.conflicts)}
-    plan.present = set(v4)
+    away: list[AnkiNote] = []
+    foreign: list[AnkiNote] = []
+    plan.v4 = v4 = {n.key: n for n in owned_notes(conn, away=away, foreign=foreign)}
+    plan.away = [n for n in away if n.key not in v4]
+    elsewhere = {n.key for n in plan.away}
+    plan.present = set(v4) | elsewhere
+    plan.skipped = [
+        f"{n.key}: {'not in the pipeline decks' if n.key in desired else 'no longer wanted, never recorded'}"
+        for n in plan.away
+    ]
+    plan.skipped += [f"{n.key}: a second copy" for n in away if n.key in v4]
+    plan.skipped += [f"note {n.note_id}: not made by the pipeline" for n in foreign]
+    if foreign and not _model_current():
+        plan.conflicts.append(
+            f"{len(foreign)} notes of the type {MODEL_NAME!r} are not the pipeline's (first: "
+            f"{foreign[0].note_id}), and the card design has changed, which would change them too"
+        )
     for key, note in v4.items():
         if drills.held(key) and not drills.removed(key):
             plan.suspend.extend(c for c in note.cards if note.cards_info.get(c, {}).get("queue") != -1)
     for key, row in desired.items():
-        if row["ready"] and not drills.removed(key):
+        if row["ready"] and key not in elsewhere and not drills.removed(key):
             _plan_note(plan, row, v4.get(key), anki_media)
     _plan_retirements(conn, plan, desired, drills)
     return plan
@@ -507,6 +538,19 @@ def _current_key(key: str) -> str | None:
 # ── Apply ──────────────────────────────────────────────────────────────────
 
 
+def _model_current() -> bool:
+    """Whether Anki's note type already is what ensure_model would make it."""
+    return (
+        set(FIELDS) <= set(invoke("modelFieldNames", modelName=MODEL_NAME))
+        and invoke("modelTemplates", modelName=MODEL_NAME) == _wanted_templates()
+        and invoke("modelStyling", modelName=MODEL_NAME).get("css") == CSS
+    )
+
+
+def _wanted_templates() -> dict:
+    return {t["Name"]: {"Front": t["Front"], "Back": t["Back"]} for t in TEMPLATES}
+
+
 def ensure_model() -> str:
     if MODEL_NAME not in invoke("modelNames"):
         invoke(
@@ -522,7 +566,7 @@ def ensure_model() -> str:
     for i, f in enumerate(FIELDS):
         if f not in have:
             invoke("modelFieldAdd", modelName=MODEL_NAME, fieldName=f, index=i)
-    want = {t["Name"]: {"Front": t["Front"], "Back": t["Back"]} for t in TEMPLATES}
+    want = _wanted_templates()
     changed = []
     if invoke("modelTemplates", modelName=MODEL_NAME) != want:
         invoke("updateModelTemplates", model={"name": MODEL_NAME, "templates": want})
@@ -607,10 +651,8 @@ def _unmoved(moves: list[tuple[list[int], str]]) -> int:
     """Cards still outside their new deck after changeDeck. AnkiConnect has answered
     "ok" without moving cards before, so the move is read back and counted."""
     wanted = {cid: deck for cards, deck in moves for cid in cards}
-    seen = {}
-    for group in chunks(sorted(wanted), 500):
-        seen.update({c["cardId"]: c.get("deckName") for c in invoke("cardsInfo", cards=group) if c})
-    return sum(1 for cid, deck in wanted.items() if seen.get(cid) != deck)
+    seen = _card_info(sorted(wanted), "deckName")
+    return sum(1 for cid, deck in wanted.items() if seen.get(cid, {}).get("deckName") != deck)
 
 
 def _multi(actions: list[dict]) -> None:
@@ -651,10 +693,8 @@ def _verify_notes(expected: dict) -> dict[int, dict[int, int]]:
     for chunk in chunks(list(expected), 500):
         by_id = {n["noteId"]: n for n in invoke("notesInfo", notes=chunk) if n}
         cards = [c for nid in chunk if nid in by_id for c in by_id[nid].get("cards", [])]
-        for part in chunks(cards, 500):
-            for c in invoke("cardsInfo", cards=part):
-                if c:
-                    cards_by_note[c["note"]][c.get("ord")] = c["cardId"]
+        for cid, c in _card_info(cards, "note", "ord").items():
+            cards_by_note[c["note"]][c.get("ord")] = cid
         for nid in chunk:
             n = by_id.get(nid)
             fields = expected[nid]
@@ -780,7 +820,7 @@ def run(conn: sqlite3.Connection, *, dry_run: bool = False, allow_retire: bool =
         _sync_dormancy(conn, plan, note_of)
         _store_knowledge(
             conn,
-            [n for n in plan.v4.values() if n.note_id not in plan.removed_ids],
+            [n for n in [*plan.v4.values(), *plan.away] if n.note_id not in plan.removed_ids],
         )
         conn.execute(
             "UPDATE sync_runs SET status=?,error=? WHERE id=?",

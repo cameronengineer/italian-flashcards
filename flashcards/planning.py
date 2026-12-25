@@ -3,7 +3,15 @@
 import json
 import sqlite3
 from .lists import load_plan
-from .italian import compound, pair_compound, pair_progressive, progressive, strip_clitic
+from .italian import (
+    PERSONS,
+    compound,
+    contracted,
+    pair_compound,
+    pair_progressive,
+    progressive,
+    strip_clitic,
+)
 
 #: Words that get cards: those in a list that isn't ``examples_only``. The films
 #: are examples-only: their lines appear on other decks' cards, but they have no
@@ -179,31 +187,34 @@ def verb_forms(lexeme: sqlite3.Row, sense=None) -> dict[str, dict[str, tuple[str
     info = json.loads(lexeme["forms_json"] or "{}")
     forms = info.get("forms", {})
     reflexive = bool(info.get("reflexive"))
-    aux = usage(lexeme, sense).get("auxiliary") or info.get(
-        "auxiliary"
-    )  # unknown/dual auxiliaries need a sense-specific human choice
+    # A verb with both auxiliaries whose meaning doesn't settle it gets no compound tense.
+    aux = usage(lexeme, sense).get("auxiliary") or info.get("auxiliary")
     pp = strip_clitic(info.get("past_participle") or "", reflexive)
     lemma = lexeme["lemma"]
     ger = strip_clitic(info.get("gerund") or "", reflexive)
+    # "-" is Wiktionary's mark for a person the verb doesn't have (volerci: ci vuole, ci
+    # vogliono). A single missing form (parere's imperative) is Claude's to exclude.
+    persons = [p for p in PERSONS if forms.get("presente", {}).get(p, p).strip("-—")]
+    defective = len(persons) < len(PERSONS)
     out: dict[str, dict[str, tuple[str, str]]] = {}
     for tense in plan_tenses():
         if tense in forms:
-            out[tense] = {p: (f, f) for p, f in forms[tense].items()}
+            written = {p: f for p, f in forms[tense].items() if not defective or f.strip("-—")}
+            out[tense] = {p: (contracted(lemma, f),) * 2 for p, f in written.items()}
         elif tense == "passato_prossimo" and pp and aux in ("avere", "essere"):
             out[tense] = {
                 p: pair_compound(lemma, aux, "presente", pp, p) or compound(aux, "presente", pp, p, reflexive)
-                for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
+                for p in persons
             }
         elif tense == "condizionale_passato" and pp and aux in ("avere", "essere"):
             out[tense] = {
                 p: pair_compound(lemma, aux, "condizionale", pp, p)
                 or compound(aux, "condizionale", pp, p, reflexive)
-                for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
+                for p in persons
             }
         elif tense == "presente_progressivo" and ger:
             out[tense] = {
-                p: (pair_progressive(lemma, ger, p) or progressive(ger, p, reflexive),) * 2
-                for p in ("io", "tu", "lui_lei", "noi", "voi", "loro")
+                p: (pair_progressive(lemma, ger, p) or progressive(ger, p, reflexive),) * 2 for p in persons
             }
     if lemma in IMPERSONAL:  # è bisognato: nothing to agree with
         out = {t: {p: (d.replace("/a", ""), a) for p, (d, a) in ps.items()} for t, ps in out.items()}

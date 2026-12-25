@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from flashcards.anki import AnkiUnreachable
 from flashcards import (
     content_review,
     db,
@@ -214,7 +215,9 @@ class CueReviewTests(unittest.TestCase):
 
 
 class PipelineTests(unittest.TestCase):
-    def run_fixture(self, *, flagged=False, rejected=False, retry_fixture=False, image_failure=False):
+    def run_fixture(
+        self, *, flagged=False, rejected=False, retry_fixture=False, image_failure=False, unreachable=0
+    ):
         c = database(self)
         lexeme(c, status="ready")
         if flagged:  # Claude doubted the dictionary data: recorded, never a hold
@@ -242,7 +245,7 @@ class PipelineTests(unittest.TestCase):
                 )
             )
             stack.enter_context(patch("flashcards.backup.snapshot"))
-            stack.enter_context(patch("flashcards.backup.anki_snapshot", return_value=None))
+            stack.enter_context(patch("flashcards.backup.anki_snapshot", return_value=Path("collection.zip")))
             stack.enter_context(patch.object(lists, "load", return_value=[]))
             stack.enter_context(patch.object(lists, "validate", return_value=[]))
             stack.enter_context(patch.object(kaikki, "available", return_value=True))
@@ -292,6 +295,8 @@ class PipelineTests(unittest.TestCase):
 
             def sync(conn, **kw):
                 seen.append(conn.execute("SELECT ready FROM v4_notes WHERE key='vocab:x:0'").fetchone()[0])
+                if len(seen) <= unreachable:
+                    raise AnkiUnreachable("timed out")
                 return reconcile.Plan(rejected=["vocab:x:0"] if rejected and len(seen) == 1 else [])
 
             stack.enter_context(patch.object(reconcile, "run", side_effect=sync))
@@ -325,6 +330,10 @@ class PipelineTests(unittest.TestCase):
     def test_partial_result_and_external_changes_are_checked_at_final_sync(self):
         self.assertEqual(self.run_fixture(rejected=True)[:2], (0, [1, 1]))
         self.assertEqual(self.run_fixture()[:2], (0, [1, 1]))
+
+    def test_a_sync_that_loses_anki_is_tried_again_at_the_end(self):
+        self.assertEqual(self.run_fixture(unreachable=1)[:2], (0, [1, 1]))
+        self.assertEqual(self.run_fixture(unreachable=2)[:2], (1, [1, 1]))  # still gone: reported
 
     def test_retries_continue_without_relaunch_and_recovered_failure_exits_successfully(self):
         self.assertEqual(self.run_fixture(retry_fixture=True)[0], 0)

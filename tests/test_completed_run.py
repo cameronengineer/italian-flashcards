@@ -1,9 +1,14 @@
 """Regressions from the completed 10–11 October run; no external services."""
 
 import json
+import os
+import signal
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -272,3 +277,34 @@ class SuspensionAndTimingTests(unittest.TestCase):
             self.assertEqual(gate._probe(lambda: "ok", ai.AIUnavailable("usage limit")), "ok")
         self.assertEqual(gate.waited_seconds(), 300)
         self.assertTrue(gate.open.is_set())
+
+
+class HangUpTests(unittest.TestCase):
+    SCRIPT = """
+import sys
+from flashcards.pool import STOP, stop_on_hangup
+from flashcards.runtime import run_process
+stop_on_hangup()
+code = "import os, time; open(%r, 'w').write(str(os.getpid())); time.sleep(60)" % sys.argv[1]
+try:
+    run_process([sys.executable, "-c", code], stop=STOP)
+except KeyboardInterrupt:
+    print("tidied up", flush=True)  # nobody is listening: must not fail
+    open(sys.argv[1] + ".done", "w").close()
+"""
+
+    def test_closing_the_terminal_stops_the_provider_too(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "pid"
+            run = subprocess.Popen([sys.executable, "-c", self.SCRIPT, str(pid_file)], stdout=subprocess.PIPE)
+            self.addCleanup(run.kill)
+            deadline = time.monotonic() + 20
+            while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            provider = int(pid_file.read_text())
+            run.stdout.close()
+            run.send_signal(signal.SIGHUP)
+            run.wait(timeout=20)
+            self.assertTrue(Path(f"{pid_file}.done").exists())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(provider, 0)

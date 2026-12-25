@@ -598,12 +598,15 @@ def apply_changes(conn, unit: Unit, changes: list[dict], reason: str) -> set[str
             overrides.set_override(conn, lid, "dropped_examples", lines, author=author, reason=why)
         elif kind == "fact":
             lemma = conn.execute("SELECT lemma FROM lexemes WHERE id=?", (lid,)).fetchone()[0]
-            old = conn.execute("SELECT kind FROM word_facts WHERE word=?", (fact_key(lemma),)).fetchone()
+            old = (
+                overrides.own_facts(conn).get(lid)
+                or conn.execute("SELECT kind FROM word_facts WHERE word=?", (fact_key(lemma),)).fetchone()
+            )
             overrides.set_override(
                 conn,
                 lid,
                 "fact",
-                {"kind": (old[0] if old else None) or "usage", "text": value},
+                {"kind": (old["kind"] if old else None) or "usage", "text": value},
                 author=author,
                 reason=why,
             )
