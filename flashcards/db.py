@@ -14,7 +14,8 @@
   v4_notes                   the notes Anki should hold (rebuilt every build)
   identity, retirements, sync_runs, card_knowledge
                              what was sent to Anki, and what you know
-  audits, audit_reviews      latest AI audit verdict per note; the reviews behind them
+  audit_reviews              each card content the audit reviewed, and how it ended
+  audits                     its old per-note verdicts: kept, no longer read or written
   asset_manifest, metadata   media provenance; checkpoints
 
 An existing database is upgraded by ``MIGRATIONS`` (tracked with
@@ -248,7 +249,7 @@ CREATE TABLE IF NOT EXISTS card_knowledge (
     PRIMARY KEY(key, direction, card_id)
 );
 
--- ── AUDITS: latest AI audit per note ───────────────────────────────────
+-- ── AUDITS: old per-note verdicts, kept but no longer read or written ───
 CREATE TABLE IF NOT EXISTS audits (
     natural_key    TEXT NOT NULL,         -- the note key
     direction      TEXT NOT NULL,         -- always 'note'
@@ -263,13 +264,15 @@ CREATE TABLE IF NOT EXISTS audits (
     PRIMARY KEY (natural_key, direction)
 );
 
--- The levels of review behind `./run.sh audit` (card_audit.py): one row per card
--- content and rules version, so nothing is reviewed twice.
+-- The one record of `./run.sh audit` (card_audit.py): one row per card content and
+-- rules version, so nothing is reviewed twice.
 CREATE TABLE IF NOT EXISTS audit_reviews (
     card_hash   TEXT NOT NULL,              -- quality.note_hash of the card as reviewed
+                                            -- (or a warning box line's: card_audit.load_warnings)
     rules       TEXT NOT NULL,              -- tasks.AUDIT_RULES_VERSION
     lexeme_id   TEXT,
-    outcome     TEXT NOT NULL,              -- passed | dismissed | fixed | unresolved
+    outcome     TEXT NOT NULL,              -- passed | dismissed | fixed | unresolved | unchanged
+                                            -- (its word was corrected, this card reads the same)
     problems    TEXT,                       -- JSON: what was reported, and each decision
     changes     TEXT,                       -- JSON: the changes made to its word
     rounds      INTEGER NOT NULL DEFAULT 0, -- fixer → checker rounds

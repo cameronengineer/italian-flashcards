@@ -14,6 +14,11 @@ Every published card goes through levels of review until it is right:
    lexicon/lexemes.jsonl), the cards are rebuilt, and the cards that changed
    go back to level 1 (``[audit] passes``).
 
+The warning boxes (Caution) are made by a script from words that were reviewed
+already, and one new word can change the boxes of many cards. So a changed box
+doesn't send its card back: each new warning is checked once on its own, many
+to a call, and one that doesn't help is taken off (``check_warnings``).
+
 A change is made where the card's content comes from (the word's display,
 gender, plural, meaning, hint, note, fact, or a verb form's English prompt),
 so it fixes the word on every card built from it, in every deck. Nothing
@@ -28,6 +33,7 @@ that stops at the usage limit carries on where it stopped next time.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from collections import defaultdict
@@ -49,7 +55,9 @@ from .tasks import (
     AUDIT_ITALIAN,
     AUDIT_MEANING,
     AUDIT_RULES_VERSION,
+    AUDIT_WARNINGS,
 )
+from .util import md5_hex
 
 #: Card fields the reviewers read (Labels as plain text; Caution as context).
 SHOWN = (
@@ -79,6 +87,8 @@ GENDERS = {"masculine", "feminine", "both"}
 #: Who the overrides made here belong to; anyone else's are never overwritten.
 AUTHOR = "audit"
 SENSE_CHANGES = {"meaning": "prompt", "hint": "hint", "note": "note"}
+#: Warnings per call: each is one short line.
+WARNINGS_PER_CALL = 50
 
 
 # ── What gets reviewed ─────────────────────────────────────────────────────
@@ -214,6 +224,13 @@ def word_context(conn, lexeme_id: str) -> dict:
     return {k: v for k, v in word.items() if v}
 
 
+def rules_mark() -> dict:
+    """What a call's input says about the rules version, so that a raised version
+    asks Claude again instead of replaying a cached answer. Version 1 says nothing:
+    its answers were cached before the version was part of the input."""
+    return {} if AUDIT_RULES_VERSION == "1" else {"rules_version": AUDIT_RULES_VERSION}
+
+
 def load_groups(conn, *, decks: list[str] | None = None) -> list[Group]:
     """The cards no review covers yet (by content), grouped by word, in study order."""
     done = {
@@ -297,6 +314,7 @@ class Unit:
 
     def payload(self) -> dict:
         return {
+            **rules_mark(),
             "words": [{"id": wid, **g.word} for wid, g in self.words.items()],
             "cards": [
                 {
@@ -580,12 +598,15 @@ def apply_changes(conn, unit: Unit, changes: list[dict], reason: str) -> set[str
             overrides.set_override(conn, lid, "dropped_examples", lines, author=author, reason=why)
         elif kind == "fact":
             lemma = conn.execute("SELECT lemma FROM lexemes WHERE id=?", (lid,)).fetchone()[0]
-            old = conn.execute("SELECT kind FROM word_facts WHERE word=?", (fact_key(lemma),)).fetchone()
+            old = (
+                overrides.own_facts(conn).get(lid)
+                or conn.execute("SELECT kind FROM word_facts WHERE word=?", (fact_key(lemma),)).fetchone()
+            )
             overrides.set_override(
                 conn,
                 lid,
                 "fact",
-                {"kind": (old[0] if old else None) or "usage", "text": value},
+                {"kind": (old["kind"] if old else None) or "usage", "text": value},
                 author=author,
                 reason=why,
             )
@@ -617,8 +638,16 @@ def apply_changes(conn, unit: Unit, changes: list[dict], reason: str) -> set[str
     return changed
 
 
+def changes_to(unit: Unit, changes: list[dict], lexeme_id: str) -> list[dict]:
+    """The changes made to one word of the unit."""
+    return [ch for ch in changes if unit.words[ch["word"]].lexeme_id == lexeme_id]
+
+
 def card_outcomes(unit: Unit, result: UnitResult) -> dict[str, tuple[str, list[dict]]]:
-    """card id → (outcome, its problems with their decisions)."""
+    """card id → (outcome, its problems with their decisions).
+
+    "fixed" needs a change to the card's own word, and is confirmed once the cards
+    are rebuilt (``settle_fixes``)."""
     by_card: dict[str, list[dict]] = defaultdict(list)
     for i, p in enumerate(result.problems):
         d = result.decisions.get(i, {})
@@ -641,20 +670,18 @@ def card_outcomes(unit: Unit, result: UnitResult) -> dict[str, tuple[str, list[d
         elif any(f["decision"] in ("cannot_fix", "undecided") or f["checker"] != "ok" for f in found):
             out[cid] = ("unresolved", found)
         elif any(f["decision"] == "fix" for f in found):
-            out[cid] = ("fixed", found)
+            made = changes_to(unit, result.changes, unit.cards[cid].lexeme_id)
+            out[cid] = ("fixed" if made else "unresolved", found)
         else:
             out[cid] = ("dismissed", found)
     return out
 
 
-_VERDICT = {"passed": "pass", "dismissed": "pass", "fixed": "warn", "unresolved": "fail"}
-
-
-def record(conn, unit: Unit, result: UnitResult, outcomes: dict, model: str) -> None:
-    """Remember each card's review (by content) and feed the audit coverage report."""
-    applied = json.dumps(result.changes, ensure_ascii=False) if result.changes else None
+def record(conn, unit: Unit, result: UnitResult, outcomes: dict) -> None:
+    """Remember each card's review, by content: the one record of the audit."""
     for cid, (outcome, found) in outcomes.items():
         c = unit.cards[cid]
+        made = changes_to(unit, result.changes, c.lexeme_id) if outcome == "fixed" else None
         conn.execute(
             "INSERT OR REPLACE INTO audit_reviews(card_hash,rules,lexeme_id,outcome,problems,changes,rounds) VALUES(?,?,?,?,?,?,?)",
             (
@@ -663,32 +690,59 @@ def record(conn, unit: Unit, result: UnitResult, outcomes: dict, model: str) -> 
                 c.lexeme_id,
                 outcome,
                 json.dumps(found, ensure_ascii=False) if found else None,
-                applied if outcome == "fixed" else None,
+                json.dumps(made, ensure_ascii=False) if made else None,
                 result.rounds,
             ),
         )
-        issues = "; ".join(f"{f['field']}: {f['issue']}" for f in found if outcome != "dismissed")
-        suggestion = "; ".join(f["checker"] for f in found if f["checker"] not in ("ok", ""))
-        for key in c.keys:
-            conn.execute(
-                "INSERT OR REPLACE INTO audits (natural_key, direction, card_hash, verdict, severity, categories, issues, suggestion, model) VALUES (?, 'note', ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    key,
-                    c.hash,
-                    _VERDICT[outcome],
-                    max((f["severity"] for f in found), default=0) if outcome != "dismissed" else 0,
-                    ", ".join(sorted({f["field"] for f in found})),
-                    issues,
-                    suggestion,
-                    model,
-                ),
-            )
+
+
+def unconfirmed_fixes(conn) -> dict[str, str]:
+    """Cards reviewed as "fixed" that still read the same → what really happened.
+
+    A fix is made to the word, so the card it was reported on can stay as it was:
+
+    * unresolved: the problem is in something this card shows, and it still does
+      (the fix was undone since, or changed another card);
+    * unchanged: it was about something only the word's other cards show (its fact,
+      hint or plural, reported on a noun phrase). The word was corrected.
+
+    Only means anything while the notes are freshly built: until then every fix
+    seems to have changed nothing.
+    """
+    fixed = {
+        r["card_hash"]: json.loads(r["problems"] or "[]")
+        for r in conn.execute(
+            "SELECT card_hash, problems FROM audit_reviews WHERE outcome='fixed' AND changes IS NOT NULL AND rules=?",
+            (AUDIT_RULES_VERSION,),
+        )
+    }
+    out = {}
+    for (fields_json,) in conn.execute("SELECT fields_json FROM v4_notes WHERE lexeme_id IS NOT NULL"):
+        fields = json.loads(fields_json)
+        h = quality.note_hash(fields)
+        if h in fixed and h not in out:
+            shown = card_text(fields)
+            still = any(p["decision"] == "fix" and shown.get(p["field"]) for p in fixed[h])
+            out[h] = "unresolved" if still else "unchanged"
+    return out
+
+
+def settle_fixes(conn) -> dict[str, str]:
+    """Record the true outcome of fixes that left their card as it was; call it
+    right after the notes are built. Returns card hash → that outcome."""
+    settled = unconfirmed_fixes(conn)
+    conn.executemany(
+        "UPDATE audit_reviews SET outcome=? WHERE card_hash=? AND rules=?",
+        [(outcome, h, AUDIT_RULES_VERSION) for h, outcome in settled.items()],
+    )
+    conn.commit()
+    return settled
 
 
 def fixes_so_far(conn, lexeme_id: str) -> int:
     """How many times the audit has changed this word (each time is one set of changes)."""
     return conn.execute(
-        "SELECT count(DISTINCT changes) FROM audit_reviews WHERE lexeme_id=? AND rules=? AND outcome='fixed'",
+        "SELECT count(DISTINCT changes) FROM audit_reviews WHERE lexeme_id=? AND rules=?",
         (lexeme_id, AUDIT_RULES_VERSION),
     ).fetchone()[0]
 
@@ -707,10 +761,17 @@ class PassReport:
     rows: list = field(default_factory=list)
     media: dict = field(default_factory=dict)
 
+    def settle(self, settled: dict[str, str]) -> None:
+        """Count the cards a fix left as they were under their true outcome (``settle_fixes``)."""
+        for i, (card, outcome, found, changes) in enumerate(self.rows):
+            if outcome == "fixed" and card.hash in settled:
+                self.rows[i] = (card, settled[card.hash], found, changes)
+                self.outcomes["fixed"] -= 1
+                self.outcomes[settled[card.hash]] += 1
+
 
 def run_pass(conn, ai: AI, todo: list[list[Group]], *, workers: int, label: str) -> PassReport:
     rep = PassReport(units=len(todo))
-    model = AUDIT_MEANING.task({}).model
     work = [Unit(groups) for groups in todo]
     for unit, res in run_pool(
         work,
@@ -727,34 +788,23 @@ def run_pass(conn, ai: AI, todo: list[list[Group]], *, workers: int, label: str)
             rep.errors += 1
             continue
         with ai.lock:
-            outcomes = card_outcomes(unit, res)
+            # Fixed and re-flagged too often: not changed again, left as a doubt.
             stuck = {
                 lid
                 for lid in {unit.words[ch["word"]].lexeme_id for ch in res.changes}
                 if fixes_so_far(conn, lid) >= settings.audit.max_rounds
             }
-            changes = [ch for ch in res.changes if unit.words[ch["word"]].lexeme_id not in stuck]
-            if stuck:  # fixed and re-flagged too often: leave it as a doubt
-                for cid, (outcome, found) in outcomes.items():
-                    if outcome == "fixed" and unit.cards[cid].lexeme_id in stuck:
-                        outcomes[cid] = ("unresolved", found)
-            res.changes = changes
-            rep.changed |= apply_changes(conn, unit, changes, "audit")
-            record(conn, unit, res, outcomes, model)
+            res.changes = [ch for ch in res.changes if unit.words[ch["word"]].lexeme_id not in stuck]
+            outcomes = card_outcomes(unit, res)
+            rep.changed |= apply_changes(conn, unit, res.changes, "audit")
+            record(conn, unit, res, outcomes)
             conn.commit()
         for cid, (outcome, found) in outcomes.items():
             c = unit.cards[cid]
             rep.cards += 1
             rep.outcomes[outcome] += 1
             if found:
-                rep.rows.append(
-                    (
-                        c,
-                        outcome,
-                        found,
-                        [ch for ch in res.changes if unit.words[ch["word"]].lexeme_id == c.lexeme_id],
-                    )
-                )
+                rep.rows.append((c, outcome, found, changes_to(unit, res.changes, c.lexeme_id)))
         rep.media.update({unit.cards[cid].keys[0]: names for cid, names in missing_media(unit).items()})
         report.detail(
             f"  {unit.describe()}: "
@@ -764,6 +814,120 @@ def run_pass(conn, ai: AI, todo: list[list[Group]], *, workers: int, label: str)
                 if any(o == k for o, _ in outcomes.values())
             )
         )
+    return rep
+
+
+# ── Warning boxes ──────────────────────────────────────────────────────────
+
+
+@dataclass
+class WarningLine:
+    """One line of a word card's Caution box (*il porto* = port, on *la porta*)."""
+
+    hash: str
+    lexeme_id: str
+    italian: str
+    english: str
+    other: str  # the line as shown: "il porto = port"
+
+
+def load_warnings(conn, *, decks: list[str] | None = None) -> list[WarningLine]:
+    """The warnings no check covers yet, each once however many decks show it."""
+    done = {
+        r[0]
+        for r in conn.execute("SELECT card_hash FROM audit_reviews WHERE rules=?", (AUDIT_RULES_VERSION,))
+    }
+    out: dict[str, WarningLine] = {}
+    for r in conn.execute(
+        "SELECT lexeme_id, deck, fields_json FROM v4_notes WHERE ready=1 AND lexeme_id IS NOT NULL "
+        "AND json_extract(fields_json,'$.Caution')!='' ORDER BY sort_order"
+    ):
+        if decks and r["deck"] not in decks:
+            continue
+        fields = json.loads(r["fields_json"])
+        italian, english = quality.text(fields["Italian"]), quality.text(fields["English"])
+        for it, en in re.findall(r"<b>(.*?)</b> = (.*?)(?=<br>|</div>)", fields["Caution"]):
+            other = f"{html.unescape(it)} = {html.unescape(en)}"
+            h = md5_hex("\x1f".join(("caution", italian, english, other)))
+            if h not in done:
+                out.setdefault(h, WarningLine(h, r["lexeme_id"], italian, english, other))
+    return list(out.values())
+
+
+def drop_warning(conn, warning: WarningLine, reason: str) -> None:
+    """Take a line off a word's warning box for good (read by ``overrides.kept_warnings``)."""
+    row = conn.execute(
+        "SELECT value_json FROM overrides WHERE lexeme_id=? AND field='dropped_warnings'",
+        (warning.lexeme_id,),
+    ).fetchone()
+    lines = [*(json.loads(row[0]) if row else []), warning.other]
+    overrides.set_override(
+        conn, warning.lexeme_id, "dropped_warnings", lines, author=AUTHOR, reason=f"audit: {reason}"
+    )
+
+
+@dataclass
+class WarningReport:
+    checked: int = 0
+    dropped: list = field(default_factory=list)  # (WarningLine, why)
+    errors: int = 0
+    stopped: str | None = None
+
+
+def check_warnings(conn, ai: AI, *, workers: int, decks: list[str] | None = None) -> WarningReport:
+    """One look at each new warning, ``WARNINGS_PER_CALL`` to a call, by one judge:
+    all that can happen is that a line goes, so there is no fixer or checker."""
+    rep = WarningReport()
+    todo = load_warnings(conn, decks=decks)
+    batches = [
+        {f"n{i}": w for i, w in enumerate(todo[at : at + WARNINGS_PER_CALL], 1)}
+        for at in range(0, len(todo), WARNINGS_PER_CALL)
+    ]
+
+    def ask(batch: dict[str, WarningLine]) -> dict:
+        items = [
+            {"id": i, "italian": w.italian, "english": w.english, "warning": w.other}
+            for i, w in batch.items()
+        ]
+
+        def check(answer):
+            _exactly_once([a["id"] for a in answer["warnings"]], set(batch), "warning id")
+
+        return ai.run(AUDIT_WARNINGS.task({**rules_mark(), "warnings": items}), validate_result=check)
+
+    for batch, answer in run_pool(
+        batches,
+        ask,
+        workers=workers,
+        label="warning checks",
+        describe=lambda b: report.plural(len(b), "warning"),
+        progress_every=10,
+    ):
+        if isinstance(answer, LimitReached):
+            rep.stopped = str(answer)
+            continue
+        if isinstance(answer, Exception):
+            rep.errors += 1
+            continue
+        with ai.lock:
+            for a in answer["warnings"]:
+                w, why = batch[a["id"]], a["reason"].strip()
+                if not a["keep"]:
+                    drop_warning(conn, w, why)
+                    rep.dropped.append((w, why))
+                problem = {"field": "caution", "issue": why, "decision": "fix", "warning": w.other}
+                conn.execute(
+                    "INSERT OR REPLACE INTO audit_reviews(card_hash,rules,lexeme_id,outcome,problems) VALUES(?,?,?,?,?)",
+                    (
+                        w.hash,
+                        AUDIT_RULES_VERSION,
+                        w.lexeme_id,
+                        "passed" if a["keep"] else "fixed",
+                        None if a["keep"] else json.dumps([problem], ensure_ascii=False),
+                    ),
+                )
+                rep.checked += 1
+            conn.commit()
     return rep
 
 
@@ -777,10 +941,13 @@ __all__ = [
     "after_changes",
     "apply_changes",
     "card_outcomes",
+    "check_warnings",
     "load_groups",
+    "load_warnings",
     "record",
     "review_unit",
     "run_pass",
     "script_problems",
+    "settle_fixes",
     "units",
 ]

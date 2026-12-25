@@ -201,6 +201,65 @@ class RegenerationTests(unittest.TestCase):
         self.assertNotEqual(recorded, "made-by-the-old-formula")
         self.assertEqual(sum(queue.plan(self.c).values()), 0)  # and it stays quiet afterwards
 
+    def test_a_real_change_in_the_run_that_changes_the_formula_still_counts(self):
+        queue.plan(self.c)
+        self.c.execute("UPDATE ai_jobs SET status='done', fingerprint='made-by-the-old-formula'")
+        self.c.execute("INSERT OR REPLACE INTO metadata VALUES('fingerprint_version','3')")
+        meanings = {"candidates": [{"source_id": "m1", "glosses": ["a new meaning"]}]}
+        real = queue._lexeme_payload
+        with patch.object(
+            queue,
+            "_lexeme_payload",
+            lambda conn, lx: {
+                **real(conn, lx),
+                "meaning_evidence": meanings,
+                "_meaning_ids": {"m1": "dictionary:new"},
+            },
+        ):
+            self.assertEqual(queue.plan(self.c), {"lexeme_enrich": 1})
+
+    def test_a_fact_is_checked_again_for_another_word_but_not_for_a_correction(self):
+        fact = {"id": "saggio", "italian": "il saggio", "meaning": "essay", "fact": "From sage."}
+        queue._enqueue(self.c, "fact_check", "saggio", 1, fact)
+        self.c.execute("UPDATE ai_jobs SET status='done' WHERE kind='fact_check'")
+        for corrected in ({"meaning": "paper"}, {"italian": "i saggi"}):
+            fact |= corrected
+            self.assertFalse(queue._enqueue(self.c, "fact_check", "saggio", 1, fact))
+        fact |= {"italian": "saggio", "meaning": "wise"}
+        self.assertTrue(queue._enqueue(self.c, "fact_check", "saggio", 1, fact))
+
+    def test_an_edited_gloss_asks_again_but_another_list_does_not(self):
+        def plan(glosses):
+            payload = {
+                "id": "x",
+                "_glosses": glosses,
+                "list_glosses": [g for given in glosses.values() for g in given],
+            }
+            with patch.object(queue, "_lexeme_payload", return_value=payload):
+                return queue.plan(self.c)["lexeme_enrich"]
+
+        plan({"a": ["house"]})
+        self.c.execute("UPDATE ai_jobs SET status='done'")
+        self.assertEqual(plan({"a": ["house"], "film": ["home"]}), 0)  # a list added
+        self.assertEqual(plan({"a": ["house", "home"], "film": ["home"]}), 0)  # a row added
+        self.assertEqual(plan({"a": ["house", "home"]}), 0)  # a list taken out
+        self.assertEqual(self.pending("lexeme_enrich"), 0)
+        self.assertEqual(plan({"a": ["home", "household"]}), 1)  # your list says something else now
+
+    def test_a_cue_group_that_lost_a_corrected_word_is_not_compared_again(self):
+        for lid, lemma in (("y", "dimora"), ("z", "abitazione")):
+            lexeme(self.c, lid, lemma=lemma)
+            overrides.save_senses(self.c, lid, [{"prompt": "house"}], "claude:test")
+        self.assertEqual(queue.plan(self.c)["disambiguate"], 1)
+        self.c.execute("UPDATE ai_jobs SET status='done', updated_at='2026-01-01'")
+        overrides.set_override(self.c, "z", "senses", [{"prompt": "dwelling"}], author="audit")
+        overrides.apply(self.c, "z")
+        self.assertEqual(queue.plan(self.c)["disambiguate"], 0)
+        self.assertEqual(self.pending("disambiguate"), 0)
+        lexeme(self.c, "w", lemma="alloggio")
+        overrides.save_senses(self.c, "w", [{"prompt": "house"}], "claude:test")
+        self.assertEqual(queue.plan(self.c)["disambiguate"], 1)  # a new word does need telling apart
+
     def test_bump_regenerates_everything_while_current_cards_stay_published(self):
         queue.plan(self.c)
         self.c.execute("UPDATE ai_jobs SET status='done'")
