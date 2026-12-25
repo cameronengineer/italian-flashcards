@@ -60,33 +60,34 @@ DETERMINISTIC_POS = ("num", "letter")
 # ── Planning ───────────────────────────────────────────────────────────────
 
 
-# Payload fields that are not inputs: the dictionary version is already
-# reflected in the dictionary senses themselves. Fingerprinting it would
-# reopen every finished job after each dictionary rebuild.
-_VOLATILE = ("dictionary_version",)
-
-
 #: 2: the model is no longer part of a job's identity.
 #: 3: nor is the wording of the prompt or the answer schema (see ``_fingerprint``).
-FINGERPRINT_VERSION = "3"
+#: 4: nor are inputs the answer doesn't depend on (``JobKind.depends_on``).
+FINGERPRINT_VERSION = "4"
 
 
 def _fingerprint(kind: str, payload: dict) -> str:
-    """Hash of what a job is asked about: its inputs, its kind's ``version`` and
-    ``[ai] task_version`` (see ``_VOLATILE``).
+    """Hash of what a job is asked about: the inputs its answer depends on, its
+    kind's ``version`` and ``[ai] task_version``.
 
     Deliberately left out:
 
+    * what a correction or another list changes (``JobKind.depends_on``): Claude
+      is told a word's article, plural and film lines, but its finished answer
+      stays right when you or the audit correct them, or a new film uses the word;
     * the model — switching models only affects work still to do;
     * the prompt wording and the answer schema — fixing a typo in a rule must
       not reopen thousands of finished jobs. To redo one kind after a change
       that matters, bump its ``JobKind.version``; to redo everything (say with
       a stronger model), bump ``task_version`` in settings.toml.
     """
-    inputs = {k: v for k, v in payload.items() if k not in _VOLATILE}
     spec = KINDS[kind]
     if not spec.text:
-        return md5_hex(json.dumps(inputs, sort_keys=True))
+        return md5_hex(json.dumps(payload, sort_keys=True))
+    if callable(spec.depends_on):
+        inputs = spec.depends_on(payload)
+    else:
+        inputs = {k: payload.get(k) for k in spec.depends_on or payload}
     return md5_hex(
         json.dumps(
             {
@@ -101,6 +102,41 @@ def _fingerprint(kind: str, payload: dict) -> str:
     )
 
 
+def _word_question(payload: dict) -> dict:
+    """What a word's answer depends on: the word and its dictionary meanings.
+
+    Its article, gender, plural and forms follow from those (or were corrected),
+    and its lists only add examples."""
+    ids = payload.get("_meaning_ids", {})
+    candidates = payload.get("meaning_evidence", {}).get("candidates", [])
+    return {
+        "id": payload["id"],
+        "meanings": sorted(
+            c["glosses"] for c in candidates if ids.get(c["source_id"], "").startswith("dictionary:")
+        ),
+    }
+
+
+def _verb_question(payload: dict) -> dict:
+    """What the English of a verb's forms depends on: its meaning and which forms
+    there are, not how the Italian is spelled or which auxiliary it takes."""
+    return {
+        **{k: payload.get(k) for k in ("id", "meaning", "source_id")},
+        "usage": {k: v for k, v in (payload.get("usage") or {}).items() if k != "auxiliary"},
+        "forms": {tense: sorted(persons) for tense, persons in payload.get("forms", {}).items()},
+    }
+
+
+def _gloss_edited(before: dict, payload: dict) -> bool:
+    """Did a list the word was already in change its own English for it? (A list
+    added or taken out is no reason to ask again: the word has its answer.)"""
+    old, new = (p.get("_glosses") or {} for p in (before, payload))
+    return any(
+        set(old[l]) - set(new[l]) and set(new[l]) - set(old[l])  # not just a row more or less
+        for l in old.keys() & new.keys()
+    )
+
+
 def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
     fingerprint = _fingerprint(kind, payload)
     previous = conn.execute("SELECT * FROM ai_jobs WHERE kind=? AND subject=?", (kind, subject)).fetchone()
@@ -111,7 +147,12 @@ def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
             (kind, subject, priority, encoded, fingerprint),
         )
         return True
-    changed = previous["fingerprint"] is not None and previous["fingerprint"] != fingerprint
+    changed = previous["fingerprint"] is not None and (
+        previous["fingerprint"] != fingerprint
+        or (
+            encoded != previous["payload"] and _gloss_edited(json.loads(previous["payload"] or "{}"), payload)
+        )
+    )
     # ``reopen`` revives finished work whose output went missing; it never
     # revives a failed job (that would retry it forever) — `retry` does that.
     revive = previous["status"] == "cancelled" or (reopen and previous["status"] == "done")
@@ -242,7 +283,12 @@ def _plan_words_and_images(conn, p: "_Planning") -> None:
         if lx["pos"] not in DETERMINISTIC_POS:
             kind = "phrase_enrich" if lx["pos"] == "phrase" else "lexeme_enrich"
             payload = (
-                {"id": lx["id"], "italian": lx["display"], "list_glosses": _list_glosses(conn, lx["id"])}
+                {
+                    "id": lx["id"],
+                    "italian": lx["display"],
+                    "list_glosses": _list_glosses(conn, lx["id"]),
+                    "_glosses": _glosses_by_list(conn, lx["id"]),
+                }
                 if kind == "phrase_enrich"
                 else _lexeme_payload(conn, lx)
             )
@@ -350,9 +396,13 @@ def _plan_cue_groups(conn, p: "_Planning") -> None:
             "AND status='done'"
         ).fetchall()
     )
-    compared = dict(
-        conn.execute("SELECT subject, updated_at FROM ai_jobs WHERE kind='disambiguate' AND status='done'")
-    )
+    compared, comparisons = {}, defaultdict(list)
+    for r in conn.execute(
+        "SELECT subject, payload, updated_at FROM ai_jobs WHERE kind='disambiguate' AND status='done'"
+    ):
+        compared[r["subject"]] = r["updated_at"]
+        job = json.loads(r["payload"] or "{}")
+        comparisons[job.get("prompt")].append((set(job.get("ids", [])), r["updated_at"]))
     for (prompt, _pos), words in groups.items():
         ids = sorted(w["lexeme_id"] for w in words)
         if len(words) < 2 or unsettled.intersection(ids):
@@ -367,9 +417,21 @@ def _plan_cue_groups(conn, p: "_Planning") -> None:
             ],
         }
         rewritten = subject in compared and any(finished.get(i, "") > compared[subject] for i in ids)
-        added["disambiguate"] += enqueue(
+        # A group that only lost a word (its meaning was corrected) keeps its hints.
+        smaller = subject not in compared and any(
+            group.issuperset(ids) and all(finished.get(i, "") <= at for i in ids)
+            for group, at in comparisons[prompt]
+        )
+        opened = enqueue(
             "disambiguate", subject, min(order.get(i, 1 << 30) for i in ids), payload, reopen=rewritten
         )
+        added["disambiguate"] += opened and not smaller
+        if smaller:
+            conn.execute(
+                "UPDATE ai_jobs SET status='done',updated_at=CURRENT_TIMESTAMP "
+                "WHERE kind='disambiguate' AND subject=?",
+                (subject,),
+            )
 
 
 def _plan_film_lines(conn, p: "_Planning") -> None:
@@ -520,6 +582,19 @@ def _list_glosses(conn, lexeme_id: str) -> list[str]:
     return list(dict.fromkeys(glosses))
 
 
+def _glosses_by_list(conn, lexeme_id: str) -> dict[str, list[str]]:
+    """Each list's own English for a word, to notice when you edit it (``_gloss_edited``)."""
+    out: dict[str, list[str]] = {}
+    for list_id, payload in conn.execute(
+        "SELECT list_id, payload FROM source_observations WHERE lexeme_id=? ORDER BY list_id, row_key",
+        (lexeme_id,),
+    ):
+        gloss = (json.loads(payload).get("english") or "").strip()
+        if gloss:
+            out.setdefault(list_id, []).append(gloss)
+    return out
+
+
 def _context_lines(conn, lexeme_id: str) -> list[str]:
     out = []
     for r in conn.execute(
@@ -608,6 +683,7 @@ def _lexeme_payload(conn, lx: sqlite3.Row) -> dict:
             "etymology": lx["etymology"],
             "etymology_source": lx["etymology_chain"],
             "_meaning_ids": meaning_ids,
+            "_glosses": _glosses_by_list(conn, lx["id"]),
         }.items()
         if v
     }
@@ -1043,6 +1119,9 @@ class JobKind:
     check: object = None  # (payload, item): raise ValueError for an unusable answer
     store: object = None  # (conn, payload, item, model): write one answered item
     version: int = 1  # bump to have every job of this kind asked again
+    #: The inputs its answer depends on: a finished job is asked again only when one of
+    #: these changes. Payload keys, or a function of the payload; empty = all of them.
+    depends_on: object = ()
 
     @property
     def text(self) -> bool:
@@ -1054,7 +1133,16 @@ KINDS: dict[str, JobKind] = {
     k.name: k
     for k in (
         JobKind(
-            "lexeme_enrich", "word", "words", 15, LEXEME_ENRICH, "words", "words", _check_word, _store_word
+            "lexeme_enrich",
+            "word",
+            "words",
+            15,
+            LEXEME_ENRICH,
+            "words",
+            "words",
+            _check_word,
+            _store_word,
+            depends_on=_word_question,
         ),
         JobKind(
             "phrase_enrich",
@@ -1066,6 +1154,7 @@ KINDS: dict[str, JobKind] = {
             "phrases",
             _check_phrase,
             _store_phrase,
+            depends_on=("id",),
         ),
         JobKind(
             "verb_prompts",
@@ -1077,6 +1166,7 @@ KINDS: dict[str, JobKind] = {
             "verbs",
             _check_verb_prompts,
             _store_verb_prompts,
+            depends_on=_verb_question,
         ),
         # Input is groups of words sharing a prompt; the answer is one entry per word.
         JobKind(
@@ -1089,6 +1179,7 @@ KINDS: dict[str, JobKind] = {
             "words",
             None,
             _store_cue_group,
+            depends_on=("prompt", "ids"),
         ),
         JobKind(
             "film_line",
@@ -1122,6 +1213,7 @@ KINDS: dict[str, JobKind] = {
             "facts",
             _check_fact,
             _store_fact_check,
+            depends_on=("id", "fact"),
         ),
         JobKind(
             "noun_number",
@@ -1133,6 +1225,7 @@ KINDS: dict[str, JobKind] = {
             "nouns",
             _check_noun_number,
             _store_noun_number,
+            depends_on=("id", "english"),
         ),
         JobKind(
             "cue_check",
@@ -1144,6 +1237,7 @@ KINDS: dict[str, JobKind] = {
             "cues",
             _check_cue,
             _store_cue_check,
+            depends_on=("id", "english", "hint"),
         ),
         JobKind("image", "image", "images", 1),
     )

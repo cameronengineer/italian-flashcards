@@ -4,7 +4,7 @@ Nothing here holds a card back; there is no human review step.
 
 * words Claude judged not worth a card (``lexemes.ignored``);
 * words where Claude doubted the dictionary data (``lexemes.issues``);
-* notes whose latest audit is warn / fail and still matches the note;
+* cards the audit left with a doubt (a problem it could not fix), as they read now;
 * fun facts generated but hidden for low confidence or dropped by Claude's fact check;
 * AI jobs that exhausted their retries.
 
@@ -24,6 +24,7 @@ from ..db import connect
 from ..settings import settings
 from ..util import print_banner, table
 from ..quality import note_hash
+from ..tasks import AUDIT_RULES_VERSION
 from .audit import REPORTS_DIR
 
 
@@ -54,20 +55,23 @@ def run(*, limit: int = 20) -> int:
                     "detail": "; ".join(json.loads(r["issues"] or "[]")),
                 }
             )
-        notes = {
-            r["key"]: json.loads(r["fields_json"])
-            for r in conn.execute("SELECT key, fields_json FROM v4_notes")
-        }
+        italian = {}
+        for r in conn.execute("SELECT fields_json FROM v4_notes"):
+            f = json.loads(r["fields_json"])
+            italian[note_hash(f)] = f["Italian"]
         for a in conn.execute(
-            "SELECT * FROM audits WHERE direction = 'note' AND verdict IN ('warn', 'fail') ORDER BY severity DESC"
+            "SELECT card_hash, problems FROM audit_reviews WHERE outcome='unresolved' AND rules=?",
+            (AUDIT_RULES_VERSION,),
         ):
-            f = notes.get(a["natural_key"])
-            if f and note_hash(f) == a["card_hash"]:
+            if a["card_hash"] in italian:
+                problems = json.loads(a["problems"] or "[]")
+                issues = "; ".join(f"{p['field']}: {p['issue']}" for p in problems)
+                doubts = "; ".join(p["checker"] for p in problems if p["checker"] not in ("ok", ""))
                 items.append(
                     {
-                        "kind": f"audit {a['verdict']}",
-                        "italian": f["Italian"],
-                        "detail": f"{a['issues']} → {a['suggestion']}".strip(" →"),
+                        "kind": "audit doubt",
+                        "italian": italian[a["card_hash"]],
+                        "detail": f"{issues} → {doubts}".strip(" →"),
                     }
                 )
         for f in conn.execute(
