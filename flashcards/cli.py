@@ -516,9 +516,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     from .runtime import writer_lock
-    from .pool import STOP
+    from .pool import STOP, stop_on_hangup
 
     STOP.clear()
+    stop_on_hangup()
     try:
         for name in ("workers", "audio_workers", "per_deck", "words", "sentences", "threshold"):
             value = getattr(args, name, None)
