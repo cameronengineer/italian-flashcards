@@ -282,12 +282,15 @@ AUDIT_WARNINGS = TaskSpec(
     "Italian word that is easy to mix up with it. A script wrote these warnings: decide for each "
     "whether it helps the learner. Return one entry per input id.",
     rules=(
-        "keep: true when a learner could mix the two up, because they are spelled the same with "
-        "another meaning or look or sound nearly the same, and the warning is right. When in doubt, "
-        "keep it.",
-        "keep: false when the warning is wrong (no such Italian word or form, or not what it means) "
-        "or pointless: both mean the same here, or are one word in two uses, so there is nothing to "
-        "mix up.",
+        "keep: true when both are spelled the same and the English differs, also when they are two "
+        "uses of one word (solo = only, and alone; su = on, and up; il tecnico = technician, and "
+        "tecnico = technical): the learner meets one Italian spelling on two cards with two answers.",
+        "keep: true when a learner could mix the two up because they look or sound nearly the same, "
+        "and the warning is right. When in doubt, keep it.",
+        "keep: false when the warning is wrong (no such Italian word or form, or not what it means), "
+        "when both have the same English meaning (certo = certain, and sure), when one is only the "
+        "male or female of the other (il tipo / la tipa), or when it is a form of the very same word "
+        "with the same meaning (la vedova, and vedova as a form of vedovo).",
         "reason: when keep is false, one short sentence saying why; otherwise empty.",
     ),
     schema=_obj(
