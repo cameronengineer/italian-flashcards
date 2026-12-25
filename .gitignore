@@ -69,6 +69,8 @@ grammar_review.csv
 
 # Personal Anki sync state (note IDs); the database and its backups hold it
 lexicon/identity.csv
+# Hash of the lexicon file as last written, to tell your edits from our own export
+lexicon/.exported.sha256
 
 # Sanitised public decks (tools/build_site.py), uploaded as GitHub release assets.
 dist/

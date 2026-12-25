@@ -408,6 +408,7 @@ def sync(conn: sqlite3.Connection) -> dict:
                         o["field"],
                         json.loads(o["value_json"]),
                         reason="migrated input identity; review required",
+                        author=o["author"],  # an audit fix stays the audit's
                     )
         if removed:
             stats["_removed"] = {
@@ -573,8 +574,35 @@ def film_examples(conn: sqlite3.Connection) -> dict[str, dict]:
     return out
 
 
+#: Beside lexemes.jsonl: the hash of the file as the pipeline last wrote it. Kept
+#: outside the database, so it still tells our own file from an edited one after
+#: an older database has been put back.
+EXPORT_MARK = ".exported.sha256"
+
+
+def _file_state(conn: sqlite3.Connection) -> str:
+    """What lexicon/lexemes.jsonl is to this database: ``missing``; ``current``
+    (this database wrote it, and nobody has edited it since); ``newer`` (the
+    pipeline wrote it, but from another state of the database: a backup was
+    restored); or ``edited``."""
+    path = LEXICON_DIR / "lexemes.jsonl"
+    if not path.exists():
+        return "missing"
+    found = hashlib.sha256(path.read_bytes()).hexdigest()
+    written = conn.execute("SELECT value FROM metadata WHERE key='lexicon_export_sha'").fetchone()
+    if written and found == written[0]:
+        return "current"
+    mark = LEXICON_DIR / EXPORT_MARK
+    if mark.exists() and found == mark.read_text(encoding="utf-8").strip():
+        return "newer"
+    return "edited"
+
+
 def export_jsonl(conn: sqlite3.Connection) -> Path:
     """lexicon/lexemes.jsonl + lexicon/lists.jsonl (sorted, diff-friendly).
+
+    A field you corrected has provenance ``human``, one the audit corrected
+    ``audit``: only ``human`` fields are read back (import_human_edits).
 
     Only the lists in lists.toml are exported: a list taken out (and words only
     it had) leaves the files at once, even before the next run re-reads the
@@ -584,8 +612,7 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
     out = LEXICON_DIR / "lexemes.jsonl"
     # Edited since it was last written (say while a long run was going)? Take the
     # edits in first rather than writing over them.
-    written = conn.execute("SELECT value FROM metadata WHERE key='lexicon_export_sha'").fetchone()
-    if out.exists() and written and hashlib.sha256(out.read_bytes()).hexdigest() != written[0]:
+    if _file_state(conn) in ("edited", "newer"):
         changed = import_human_edits(conn)
         if changed:
             report.line(
@@ -593,6 +620,9 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
             )
     configured = sorted(l.id for l in lists_mod.load())
     marks = ",".join("?" for _ in configured)
+    audited = {
+        (r[0], r[1]) for r in conn.execute("SELECT lexeme_id, field FROM overrides WHERE author='audit'")
+    }
     senses: dict[str, list] = {}
     for s in conn.execute("SELECT * FROM senses WHERE active=1 ORDER BY lexeme_id, idx"):
         senses.setdefault(s["lexeme_id"], []).append(
@@ -604,6 +634,7 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
                     for k in ("prompt", "hint", "register", "note", "also", "provenance", "source_id")
                     if s[k]
                 },
+                **({"provenance": "audit"} if (s["lexeme_id"], "senses") in audited else {}),
             }
         )
     facts = {r["word"]: r for r in conn.execute("SELECT * FROM word_facts WHERE has_fact = 1")}
@@ -643,7 +674,10 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
                 else None,
                 "status": r["status"],
                 "ignored": r["ignored"],
-                "provenance": json.loads(r["provenance"] or "{}"),
+                "provenance": {
+                    k: "audit" if (r["id"], k) in audited else v
+                    for k, v in json.loads(r["provenance"] or "{}").items()
+                },
             }
             fh.write(
                 json.dumps(
@@ -655,10 +689,9 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
             )
         text = fh.getvalue()
         atomic_text(out, text)
-        conn.execute(
-            "INSERT OR REPLACE INTO metadata VALUES('lexicon_export_sha',?)",
-            (hashlib.sha256(text.encode("utf-8")).hexdigest(),),
-        )
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        atomic_text(LEXICON_DIR / EXPORT_MARK, sha + "\n")
+        conn.execute("INSERT OR REPLACE INTO metadata VALUES('lexicon_export_sha',?)", (sha,))
         conn.commit()
     with io.StringIO() as fh:
         for r in conn.execute(
@@ -692,23 +725,39 @@ def export_jsonl(conn: sqlite3.Connection) -> Path:
 
 def import_human_edits(conn: sqlite3.Connection) -> int:
     """Take in every field marked ``human`` in lexicon/lexemes.jsonl; returns how
-    many are new or changed (the notes are rebuilt only then)."""
+    many are new or changed (the notes are rebuilt only then).
+
+    After a backup is restored the file is newer than the database. Your edits in
+    it were accepted before, so they go back in even where the restored wording
+    differs. Those to words the restored database doesn't have yet wait: once the
+    lists are read again, the next export takes them in.
+    """
     path = LEXICON_DIR / "lexemes.jsonl"
-    if not path.exists():
+    state = _file_state(conn)
+    if state == "missing":
         return 0
-    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    records = []
+    if state != "current":
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    # Files written before December 2026 marked the audit's corrections human too.
+    names_audit = any("audit" in (rec.get("provenance") or {}).values() for rec in records)
     n = 0
     with transaction(conn):
         for rec in records:
             human = [k for k, v in (rec.get("provenance") or {}).items() if v == "human"]
             for field in human:
                 if not conn.execute("SELECT 1 FROM lexemes WHERE id=?", (rec["id"],)).fetchone():
+                    if state == "newer":
+                        break
                     raise ValueError(
                         f"Human override references missing lexeme {rec['id']}; restore the authoritative database first"
                     )
                 value = rec.get(field)
-                if overrides.stored_by_audit(conn, rec["id"], field, value):
+                author = overrides.stored_by(conn, rec["id"], field, value)
+                if author == "human" or (author and not names_audit):
                     continue
+                if field == "senses" and state == "newer":
+                    value = [{**s, "same_meaning": True} for s in value or []]
                 if field == "fact" and value is None:
                     value = {"text": ""}  # a fact taken off the word leaves no "fact" in the file
                 n += overrides.set_override(conn, rec["id"], field, value)

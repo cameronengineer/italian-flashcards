@@ -242,7 +242,7 @@ Prerequisites: Python 3.11+, Node (for Codex), `ffmpeg`, Anki with AnkiConnect.
 | `lists.toml` | **What** to learn: every list (kind, input file, deck, type pill, `recognition_only`, `examples_only`, `decks_by_pos` (a deck per part of speech), `facts`, plus `optional`, `shareable`, `image_policy`, `max_drop_ratio`, `allow_empty`). Unknown keys are errors. |
 | `plan.toml` | **When**: list priorities (a film with an upcoming watch date first), new cards per day, conjugation generation and publication settings, which extra card types are on. |
 | `settings.toml` | **How**: Claude model / effort / concurrency, outage waiting, **how many new images and audio files each run creates** (`[run] image_limit`, `audio_limit`: 0 = none, -1 = no limit), whether images are required, audio voice, backups, Anki profile. Values are type-checked. |
-| `lexicon/*.jsonl` | The generated lexicon, in git — review AI output as diffs; edit a field and mark it `human` to keep your version forever (stop the run first). |
+| `lexicon/*.jsonl` | The generated lexicon, in git — review AI output as diffs; edit a field and mark it `human` to keep your version forever (stop the run first). Fields the audit corrected are marked `audit`: change one to `human` to make it yours. |
 | `decks/` | One `.apkg` per deck, rewritten by every run when that deck changes — a portable copy of your cards (for another device or person; importing it into the same Anki profile would duplicate notes). |
 
 **Adding or removing a list:** edit `lists.toml` (and its priority in
@@ -468,6 +468,12 @@ migrations are backed up too. Before the first change to Anki, each run also
 backs up the whole Anki collection — every deck, note, card and review, without
 media — to `backups/anki/` (newest 5, plus the first of each of the last 14 days; restore by quitting Anki and putting the
 unzipped `collection.anki2` back in your profile folder). One run at a time (`database.sqlite.lock`).
+
+To go back to a database backup, copy it over `database.sqlite` while nothing is running
+(delete `database.sqlite-wal` and `database.sqlite-shm` if they are there) and run
+`./run.sh`. Your own edits in `lexicon/lexemes.jsonl` are kept, even those made
+after the backup; Claude's and the audit's later work is not.
+
 Media is never deleted or overwritten. Film subtitles and their word lists are
 in git (`inputs/movies/`).
 
