@@ -536,10 +536,15 @@ def _assign_images(conn: sqlite3.Connection) -> None:
     A picture belongs to one word. A word getting its first card (it has no
     ``key_list`` yet) that is spelled like another (spesso = thick, where spesso =
     often already has the picture) gets an image key of its own, so its own picture
-    is drawn. Pictures of words that have, or had, a card never change here.
+    is drawn. Pictures of words that have, or had, a card never change here, except
+    that one drawn for a word alone is always the one it shows, also after an older
+    database is restored.
     """
     from .planning import CARD_ROOTS
 
+    for lid, lemma, pos in conn.execute("SELECT id, lemma, pos FROM lexemes").fetchall():
+        if image_exists(own := own_image_key(lemma, pos)):
+            conn.execute("UPDATE lexemes SET image_key = ? WHERE id = ?", (own, lid))
     rows = conn.execute(
         "SELECT id, lemma, pos, display, image_key, key_list, "
         f"ignored IS NULL AND id IN ({CARD_ROOTS}) AS has_card FROM lexemes "

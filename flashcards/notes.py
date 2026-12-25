@@ -499,7 +499,8 @@ class _Builder:
             # deterministic roots (numbers, letters) need no AI sense
             if lx["pos"] in ("num", "letter"):
                 hint_row = self.conn.execute(
-                    "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL", (lx["id"],)
+                    "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL ORDER BY rowid",
+                    (lx["id"],),
                 ).fetchone()
                 english = (hint_row[0] if hint_row else lx["lemma"]).split(" / ")[0]
                 sense_rows = [{"prompt": english, "hint": None, "register": None, "note": None, "also": None}]
@@ -612,16 +613,25 @@ class _Builder:
             f = {k: quality.text(v) for k, v in n["fields"].items() if k in ("English", "Hint", "Labels")}
             if n["fields"]["Production"] and n["lexeme_id"] and f["English"]:
                 fronts[confusables.front(f["English"], f["Hint"], f["Labels"])].append(n)
-        for notes in fronts.values():
-            if len({n["fields"]["Italian"] for n in notes}) < 2:
+        words = {
+            front: [(n["lexeme_id"], n["fields"]["Italian"]) for n in notes]
+            for front, notes in fronts.items()
+        }
+        others = confusables.same_question(words)
+        for front, notes in fronts.items():
+            asked = notes + [n for other in sorted(others[front], key=str) for n in fronts[other]]
+            if len({n["fields"]["Italian"] for n in asked}) < 2:
                 continue
-            answers = {n["lexeme_id"]: self._answer(n) for n in notes}
+            answers = {n["lexeme_id"]: self._answer(n) for n in reversed(asked)}  # this front's own go first
             hints, also, left = confusables.tell_apart(list(answers.values()))
+            left = [lid for lid in left if any(n["lexeme_id"] == lid for n in notes)]
             for n in notes:
                 lid, fields = n["lexeme_id"], n["fields"]
                 if n["card_type"] in ("vocab", "phrase") or not (hints.get(lid) or also.get(lid)):
                     continue
                 if hints.get(lid):
+                    if fields["Hint"] == "formal":  # the formal you (Lei), not a formal word
+                        fields["Hint"] = "formal you"
                     fields["Hint"] = " · ".join(x for x in (fields["Hint"], _esc(yall(hints[lid]))) if x)
                 if also.get(lid):
                     line = _esc("also: " + ", ".join(also[lid]))
@@ -672,6 +682,8 @@ class _Builder:
                     variant = (semantics.features(sense).get("plural") or lx["plural"], "both", "")
             if variant:
                 word, gender, _english = variant
+                if lx["gender"] == "both" and lx["lemma"].endswith("a") and re.fullmatch(r"\S+i", word):
+                    word, gender = f"{word} / {word[:-1]}e", "both"  # i colleghi / le colleghe
                 parts.append("plural: " + plural_display(word, gender))
             return " · ".join(p for p in parts if p), ""
         if lx["pos"] == "adj":

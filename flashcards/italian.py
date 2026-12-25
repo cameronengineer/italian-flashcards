@@ -314,6 +314,8 @@ _CLITICS = {
 
 def _clitic(infinitive: str) -> str | None:
     """The pronouns on an infinitive: smetterla → la, andarsene → sene, lavarsi → None."""
+    if " " in infinitive:  # gettare perle ai porci
+        return None
     return next((c for c in _CLITICS if infinitive.endswith("r" + c)), None)
 
 
@@ -328,7 +330,9 @@ def contracted(infinitive: str, form: str) -> str:
     """A form of a verb with attached pronouns as it is written: Wiktionary's
     "ci è" (esserci) and "ce la ho" (avercela) are c'è and ce l'ho."""
     pronouns, _, verb = form.rpartition(" ")
-    return _before(pronouns, verb) if pronouns and _clitic(infinitive) else form
+    if not _clitic(infinitive) or not pronouns.endswith(("la", "ci", "ne")):
+        return form  # no pronouns, or written already: me l'aspetto
+    return _before(pronouns, verb)
 
 
 def pair_compound(
@@ -446,6 +450,16 @@ def irregularities(infinitive: str, info: dict) -> list[str]:
 
     Wiktionary's own flag is no use here: it marks credere and dormire too.
     """
+    if clitic := _clitic(infinitive):  # mettercela is as regular as mettere: ce la metto → metto
+        info = {
+            **info,
+            "past_participle": (info.get("past_participle") or "").removesuffix(clitic),
+            "forms": {
+                tense: {p: re.split(r"[ ']", form)[-1] for p, form in persons.items()}
+                for tense, persons in info.get("forms", {}).items()
+            },
+        }
+        infinitive = infinitive.removesuffix(clitic) + "e"
     inf = infinitive[:-2] + "e" if infinitive.endswith("rsi") else infinitive
     present = info.get("forms", {}).get("presente", {})
     if inf[-3:] not in ("are", "ere", "ire") or len(set(present.values())) < 5:  # nevica, accade
