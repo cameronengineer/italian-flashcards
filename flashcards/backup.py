@@ -1,8 +1,8 @@
 """Database snapshots.
 
 ``database.sqlite`` holds the identities behind every Anki GUID, so it is
-the one file that can't be regenerated. ``snapshot()`` runs before every
-``flashcards run`` and before any schema migration:
+the one file that can't be regenerated. ``snapshot()`` runs before every command
+that writes to it and before any schema migration:
 
 * SQLite's online backup API makes a consistent copy even while the DB is
   in WAL mode (a plain file copy can miss pages still in ``-wal``); a
@@ -67,14 +67,21 @@ def snapshot(reason: str = "", *, connection: sqlite3.Connection | None = None) 
     dest = paths.BACKUPS_DIR / f"database.backup.{ts}.sqlite"
     tmp = paths.BACKUPS_DIR / f".tmp.{ts}.sqlite"
     tmp.unlink(missing_ok=True)
-    with closing(sqlite3.connect(tmp)) as target:
-        if connection is not None:
-            if connection.in_transaction:
-                raise ValueError("Cannot snapshot an uncommitted transaction")
-            connection.backup(target)
-        else:
-            with closing(sqlite3.connect(f"file:{paths.DB_PATH}?mode=ro", uri=True)) as source:
-                source.backup(target)
+    try:
+        with closing(sqlite3.connect(tmp)) as target:
+            if connection is not None:
+                if connection.in_transaction:
+                    raise ValueError("Cannot snapshot an uncommitted transaction")
+                connection.backup(target)
+            else:
+                with closing(sqlite3.connect(f"file:{paths.DB_PATH}?mode=ro", uri=True)) as source:
+                    source.backup(target)
+            # Stop here rather than let a bad copy push out older, good ones.
+            if target.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise RuntimeError("the database failed its integrity check; restore the newest good backup")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
     existing = sorted(paths.BACKUPS_DIR.glob(PATTERN))
     if existing and sha256_file(existing[-1]) == sha256_file(tmp):
@@ -105,6 +112,18 @@ def snapshot(reason: str = "", *, connection: sqlite3.Connection | None = None) 
 
 #: Where Anki keeps its profiles (macOS); a profile's collection lives under it.
 ANKI_DIR = Path.home() / "Library" / "Application Support" / "Anki2"
+
+
+def before_anki(profile: str) -> Path:
+    """Back up Anki before its first change, or refuse to change it: deleted notes
+    take their review history with them, and this copy is the only way back."""
+    saved = anki_snapshot(profile)
+    if not saved:
+        raise RuntimeError(
+            f"no Anki backup could be made (no collection.anki2 in {ANKI_DIR / (profile or '?')}), "
+            "so nothing was changed in Anki"
+        )
+    return saved
 
 
 def anki_snapshot(profile: str) -> Path | None:

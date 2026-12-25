@@ -173,12 +173,14 @@ def cmd_plan(args) -> int:
 
 
 def cmd_apply(args) -> int:
-    from . import reconcile
+    from . import backup, reconcile
+    from .anki import invoke
 
     with closing(_conn()) as conn:
         from . import notes, lexicon
 
         notes.build(conn)
+        backup.before_anki(invoke("getActiveProfile"))
         plan = reconcile.run(conn, dry_run=False, allow_retire=not getattr(args, "keep_old", False))
         lexicon.export_jsonl(conn)
     return 2 if plan.rejected else 0
@@ -536,6 +538,9 @@ def main(argv: list[str] | None = None) -> int:
             return args.func(args)
         with writer_lock():
             if args.cmd not in {"kaikki", "recovery", "run"}:  # run prepares its own database
+                from . import backup
+
+                backup.snapshot(f"before {args.cmd}")
                 with closing(_conn()):
                     pass
             return args.func(args)

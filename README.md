@@ -498,7 +498,8 @@ collection and its media into an appropriate profile while Anki is closed.
 `--rehash` verifies every file's bytes again. Audio is checksum-verified, not
 fully decoded. The inventory never removes or repairs originals.
 
-Tests: `.venv/bin/python -m unittest discover -s tests -t .`
+Checks: `tools/check.sh` formats the code, then runs every test and the linter in Docker
+(`tools/Dockerfile`; the database, media and decks never go into the container).
 
 Dictionary data: [Wiktionary](https://en.wiktionary.org) via
 [kaikki.org](https://kaikki.org), CC BY-SA 4.0 (see `lexicon/README.md`).
