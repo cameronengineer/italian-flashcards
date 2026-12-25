@@ -144,6 +144,16 @@ def noun_display(word: str, gender: str | None) -> str | None:
     return None
 
 
+def plural_display(plural: str, gender: str) -> str:
+    """How a card shows a plural: gli azzardi; for a noun used for men and women
+    with both articles (i/le clienti) or both forms (i turisti / le turiste)."""
+    if gender != "both":
+        return with_article(definite_article(plural, gender, True), plural)
+    m, _, f = plural.partition(" / ")
+    masculine, feminine = definite_article(m, "masculine", True), definite_article(f or m, "feminine", True)
+    return f"{masculine} {m} / {feminine} {f}" if f else f"{masculine}/{feminine} {m}"
+
+
 _PREP_BASE = {"di": "de", "a": "a", "da": "da", "in": "ne", "su": "su"}
 
 
@@ -224,6 +234,31 @@ def demonstrative_phrase(which: str, word: str, gender: str, plural: bool = Fals
     return with_article(form, word)
 
 
+# ── Adjectives ─────────────────────────────────────────────────────────────
+
+#: Adjectives the regular rule gets wrong (masculine, feminine, and their plurals).
+_ADJECTIVE_FORMS = {
+    **{owner: _POSSESSIVE[owner] for owner in ("mio", "tuo", "suo")},
+    "poco": ("poco", "poca", "pochi", "poche"),
+    "quello": ("quel/quello", "quella", "quei/quegli", "quelle"),
+    "nessuno": ("nessuno", "nessuna"),  # no plural
+    "entrambi": ("", "", "entrambi", "entrambe"),  # no singular
+}
+
+
+def adjective_forms(word: str) -> dict[str, str]:
+    """{'ms': ferito, 'fs': ferita, 'mp': feriti, 'fp': ferite} for an adjective the
+    dictionary has no entry for (participles, determiners), as in
+    ``kaikki.adjective_forms``; {} when a rule can't be sure (-co, -go and -io have
+    two plurals; ogni, ex and numbers don't change)."""
+    forms = _ADJECTIVE_FORMS.get(word)
+    if not forms:
+        if not re.search(r"[^cgi]o$", word) or any(word == number_words(n) for n in range(101)):
+            return {}
+        forms = tuple(word[:-1] + ending for ending in "oaie")
+    return {k: form for k, form in zip(("ms", "fs", "mp", "fp"), forms, strict=False) if form}
+
+
 # ── Verbs ──────────────────────────────────────────────────────────────────
 
 PERSONS = ("io", "tu", "lui_lei", "noi", "voi", "loro")
@@ -264,57 +299,112 @@ def progressive(gerund: str, person: str, reflexive: bool = False) -> str:
     return f"{pre}{STARE[i]} {gerund}"
 
 
-#: Verbs with two pronouns, by ending: the pair for each person, and whether the
-#: participle agrees with "la" (ce l'ho fatta, me la sono presa).
-_PAIRS = {
+#: Infinitives with attached pronouns, by ending: the pronouns before each person's
+#: verb, and whether the participle agrees with "la" (l'ho smessa, me la sono presa).
+_CLITICS = {
     "cela": (("ce la",) * 6, True),
     "sela": (("me la", "te la", "se la", "ce la", "ve la", "se la"), True),
     "sene": (("me ne", "te ne", "se ne", "ce ne", "ve ne", "se ne"), False),
+    "cene": (("ce ne",) * 6, False),
+    "la": (("la",) * 6, True),
+    "ne": (("ne",) * 6, False),
+    "ci": (("ci",) * 6, False),
 }
 
 
-def _pair(infinitive: str):
-    return next((v for k, v in _PAIRS.items() if infinitive.endswith("r" + k)), None)
+def _clitic(infinitive: str) -> str | None:
+    """The pronouns on an infinitive: smetterla → la, andarsene → sene, lavarsi → None."""
+    return next((c for c in _CLITICS if infinitive.endswith("r" + c)), None)
 
 
-def _before(pair: str, verb: str) -> str:
-    """ce la + ho → ce l'ho; se ne + è → se n'è; me ne + sono → me ne sono."""
-    return f"{pair[:-1]}'{verb}" if verb[0] in "haè" else f"{pair} {verb}"
+def _before(pronouns: str, verb: str) -> str:
+    """ce la + ho → ce l'ho; ci + è → c'è; se ne + è → se n'è; but ne ho, ci ho."""
+    last = pronouns.split()[-1]
+    elides = {"la": VOWELS + "h", "ci": "eè", "ne": "è" if " " in pronouns else ""}[last]
+    return f"{pronouns[:-1]}'{verb}" if verb[0] in elides else f"{pronouns} {verb}"
+
+
+def contracted(infinitive: str, form: str) -> str:
+    """A form of a verb with attached pronouns as it is written: Wiktionary's
+    "ci è" (esserci) and "ce la ho" (avercela) are c'è and ce l'ho."""
+    pronouns, _, verb = form.rpartition(" ")
+    return _before(pronouns, verb) if pronouns and _clitic(infinitive) else form
 
 
 def pair_compound(
     infinitive: str, aux: str, mood: str, participle: str, person: str
 ) -> tuple[str, str] | None:
-    """(display, audio) of a compound tense of farcela, prendersela, andarsene …;
-    None for a verb without two pronouns."""
-    found = _pair(infinitive)
-    if not found:
+    """(display, audio) of a compound tense of farcela, andarsene, smetterla, metterci …;
+    None for a verb without such pronouns."""
+    clitic = _clitic(infinitive)
+    if not clitic:
         return None
-    pairs, with_la = found
+    pronouns, with_la = _CLITICS[clitic]
     i = PERSONS.index(person)
-    verb = (AVERE if infinitive.endswith("cela") and aux == "avere" else ESSERE)[mood][i]
+    avere = aux == "avere" and clitic not in ("sela", "sene")  # me la sono presa, never ho
     bare = plain_participle(participle, infinitive)
     if with_la:
         display = audio = f"{bare[:-1]}a"
+    elif avere:
+        display = audio = bare  # ne ho detto, ci ho messo
     else:
         display, audio = (f"{bare}/a", bare) if i < 3 else (f"{bare[:-1]}i/e", f"{bare[:-1]}i")
-    start = _before(pairs[i], verb)
+    start = _before(pronouns[i], (AVERE if avere else ESSERE)[mood][i])
     return f"{start} {display}", f"{start} {audio}"
 
 
 def pair_progressive(infinitive: str, gerund: str, person: str) -> str | None:
-    """ce la sto facendo, me ne sto andando; None for a verb without two pronouns."""
-    found = _pair(infinitive)
-    if not found:
+    """ce la sto facendo, la sto smettendo; None for a verb without such pronouns."""
+    clitic = _clitic(infinitive)
+    if not clitic:
         return None
     i = PERSONS.index(person)
-    return f"{found[0][i]} {STARE[i]} {gerund.removesuffix(infinitive[-4:])}"
+    return f"{_CLITICS[clitic][0][i]} {STARE[i]} {gerund.removesuffix(clitic)}"
+
+
+#: One-syllable commands double the pronoun's consonant: dinne, vacci, falla.
+_SHORT_COMMANDS = {"dire": "di", "fare": "fa", "dare": "da", "stare": "sta", "andare": "va"}
+
+
+def plain_infinitives(infinitive: str) -> list[str]:
+    """What an infinitive with attached pronouns can be without them: dirne → dire
+    (porne → porre); [] for a verb without such pronouns."""
+    clitic = _clitic(infinitive)
+    stem = infinitive.removesuffix(clitic or "")
+    return [stem + "e", stem + "re"] if clitic else []
+
+
+def with_clitics(base: dict, plain: str, infinitive: str) -> dict:
+    """The conjugation (``kaikki.verb_info``) of an infinitive with attached pronouns,
+    from its plain verb's: dire → dirne (ne dico, dinne), mettere → mettercela."""
+    clitic = _clitic(infinitive)
+    pronouns, with_la = _CLITICS[clitic]
+    auxiliary = "essere" if clitic in ("sela", "sene") else "avere" if with_la else base["auxiliary"]
+
+    def attached(tense: str, person: str, form: str) -> str:
+        if not form.strip("-—"):
+            return form
+        i = PERSONS.index("lui_lei" if person == "Lei" else person)
+        if tense != "imperativo" or person == "Lei":
+            return contracted(infinitive, f"{pronouns[i]} {form}")
+        ending = pronouns[i].replace(" ", "")
+        if person == "tu" and plain in _SHORT_COMMANDS:
+            return _SHORT_COMMANDS[plain] + ending[0] + ending
+        return form + ending
+
+    return {
+        **base,
+        "auxiliary": auxiliary,
+        "reflexive": False,
+        **{k: base[k] + clitic if base[k] else None for k in ("past_participle", "gerund")},
+        "forms": {t: {p: attached(t, p, f) for p, f in ps.items()} for t, ps in base["forms"].items()},
+    }
 
 
 def plain_participle(participle: str, infinitive: str) -> str:
     """lavatosi (lavarsi) → lavato, statoci (esserci) → stato; with la it agrees:
     cavatosela (cavarsela) → cavata (me la sono cavata)."""
-    for clitic in ("sela", "sene", "cela", "cene", "si", "ci"):
+    for clitic in (*_CLITICS, "si"):
         if infinitive.endswith("r" + clitic) and participle.endswith(clitic):
             bare = participle.removesuffix(clitic)
             return bare[:-1] + "a" if clitic.endswith("la") else bare

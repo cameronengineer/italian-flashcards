@@ -99,6 +99,72 @@ class VerbPublicationTests(unittest.TestCase):
         )
         return job
 
+    def test_a_verb_with_both_auxiliaries_gets_its_compound_tenses(self):
+        c = self.fixture(lemma="cambiare")
+        self.set_info(c, auxiliary="both", past_participle="cambiato")
+        overrides.save_senses(c, "x", [{"prompt": "to change"}], "human")
+        c.execute("UPDATE lexemes SET status='ready'")
+        payload = json.loads(self.complete_verb(c)["payload"])  # planned without anybody's choice
+        self.assertEqual(payload["usage"]["auxiliary"], "avere")
+        notes.build(c)
+        compound = {
+            r["key"].split(":", 2)[2]: (json.loads(r["fields_json"])["Italian"], r["ready"])
+            for r in c.execute("SELECT * FROM v4_notes WHERE key LIKE 'form:%passato%'")
+        }
+        self.assertEqual(len(compound), 12)
+        self.assertEqual(compound["passato_prossimo:io"], ("ho cambiato", 1))
+        self.assertEqual(compound["condizionale_passato:loro"], ("avrebbero cambiato", 1))
+        self.assertFalse([shown for shown, _ready in compound.values() if "/" in shown])
+
+    def test_only_the_persons_a_verb_has_are_conjugated_and_listed(self):
+        c = self.fixture(lemma="volerci")
+        present = {"io": "-", "tu": "-", "lui_lei": "ci vuole", "noi": "-", "voi": "-", "loro": "ci vogliono"}
+        self.set_info(
+            c,
+            forms={"presente": present, "imperativo": {"tu": "-", "Lei": "-"}},
+            auxiliary="essere",
+            past_participle="volutoci",
+            gerund="volendoci",
+            irregular=True,
+        )
+        lx = c.execute("SELECT * FROM lexemes").fetchone()
+        forms = planning.verb_forms(lx)
+        self.assertEqual({p: f for p, (f, _a) in forms["passato_prossimo"].items()},
+                         {"lui_lei": "c'è voluto/a", "loro": "ci sono voluti/e"})  # fmt: skip
+        self.assertFalse(forms["imperativo"])
+        self.assertEqual(notes._Builder(c)._details(lx)[1], "presente: ci vuole · ci vogliono")
+        # avvenire: Wiktionary conjugates every person, the meaning has two.
+        persons = ("io", "tu", "lui_lei", "noi", "voi", "loro")
+        present = dict(
+            zip(persons, "avvengo avvieni avviene avveniamo avvenite avvengono".split(), strict=True)
+        )
+        self.set_info(c, forms={"presente": present})
+        c.execute("UPDATE lexemes SET lemma='avvenire'")
+        lx = c.execute("SELECT * FROM lexemes").fetchone()
+        self.assertEqual(notes._Builder(c)._details(lx)[1], "presente: avviene · avvengono")
+
+    def set_info(self, c, **changes):
+        info = json.loads(c.execute("SELECT forms_json FROM lexemes WHERE id='x'").fetchone()[0])
+        c.execute("UPDATE lexemes SET forms_json=? WHERE id='x'", (json.dumps({**info, **changes}),))
+
+    def test_a_plural_shows_without_an_english_one(self):
+        c = database(self)
+        for lid, lemma, gender, plural, english, shown in (
+            ("a", "poesia", "feminine", "poesie", None, "feminine · plural: le poesie"),
+            ("b", "cliente", "both", "clienti", "customers", "masculine / feminine · plural: i/le clienti"),
+            ("d", "indio", "both", "indios", None, "masculine / feminine · plural: gli indios"),
+            ("e", "latte", "masculine", None, None, "masculine"),
+        ):
+            lexeme(c, lid, lemma=lemma)
+            c.execute(
+                "UPDATE lexemes SET gender=?, plural=?, english_plural=? WHERE id=?",
+                (gender, plural, english, lid),
+            )
+            overrides.save_senses(c, lid, [{"prompt": "test"}], "human")
+            lx = c.execute("SELECT * FROM lexemes WHERE id=?", (lid,)).fetchone()
+            with self.subTest(noun=lemma):
+                self.assertEqual(notes._Builder(c)._details(lx)[0], shown)
+
     def test_requested_forms_are_learning_and_other_forms_are_dormant(self):
         c = self.fixture()
         # Six tenses studied, the conditionals and two imperatives dormant (plan.toml
