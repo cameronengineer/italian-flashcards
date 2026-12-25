@@ -262,6 +262,12 @@ class BuildTests(unittest.TestCase):
         self.assertIn("<b>piano</b> = slowly", fields["x"]["Caution"])
         self.assertIn("<b>la piano</b> = plan", fields["y"]["Caution"])
 
+    def test_a_line_the_audit_took_off_leaves_the_box(self):
+        overrides.set_override(self.c, "x", "dropped_warnings", ["piano = slowly"], author="audit")
+        cards = {n["key"]: n["fields"]["Caution"] for n in notes.candidates(self.c).notes}
+        self.assertEqual(cards["vocab:x:0"], "")  # its only line
+        self.assertIn("<b>la piano</b> = plan", cards["vocab:y:0"])
+
     def test_a_plural_in_a_box_has_the_plural_english(self):
         lexeme(self.c, "m", lemma="signore")
         lexeme(self.c, "f", lemma="signora")

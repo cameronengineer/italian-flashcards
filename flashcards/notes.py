@@ -593,7 +593,7 @@ class _Builder:
                     etymology,
                 ),
             )
-        found = confusables.find(list(words.values()), forms)
+        found = overrides.kept_warnings(self.conn, confusables.find(list(words.values()), forms))
         for n in word_notes:
             if n["lexeme_id"] in found:
                 n["fields"]["Caution"] = confusables.box_html(found[n["lexeme_id"]])
