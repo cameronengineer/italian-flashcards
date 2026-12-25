@@ -339,6 +339,14 @@ Same-meaning pairs (*il tavolo* / *la tavola*), male / female pairs
 (*il ragazzo* / *la ragazza*) and a verb's own noun or participle
 (*il ricordo* / *ricordo*, *ferito*) get no box.
 
+The other way round, one English prompt can want different Italian: "I know" is
+*so* or *conosco*. Verb forms, noun phrases and cognates that share a front get
+their word's own hint ("a fact" / "a person, place"), as long as it says
+something the other card doesn't and doesn't look like the answer. When two
+words accept each other (their `also`: *l'auto* / *la macchina*), the back says
+so instead ("also: quella macchina"). No other card changes, and a hint written
+on a word later reaches its cards on the next run.
+
 | Card type | Deck |
 |---|---|
 | vocab — word, gender · plural or the four adjective forms, IPA, film line, note, fun fact | every list the word is in, one card per list's deck (`Cam's Decks - Italiano CILS A1`, …); the frequency list splits by part of speech into `… Sostantivi`, `… Verbi Infinito`, `… Aggettivi` and `… Avverbi`, and `frequency-all` puts the same words together in `… Frequency` |
