@@ -94,7 +94,7 @@ mirror_dir = ""
 # `./run.sh audit`: every card goes through two reviewers (meaning/English and
 # Italian), a fixer and an independent checker, all on your Claude subscription.
 # Models: [ai] model, or per level in [ai.task_models] (audit_meaning,
-# audit_italian, audit_fix, audit_check), e.g. audit_meaning = "sonnet".
+# audit_italian, audit_fix, audit_check, audit_warnings), e.g. audit_meaning = "sonnet".
 workers = 4              # groups of cards in flight at once (Claude calls stay within [ai] concurrency)
 max_rounds = 3           # fixer → checker rounds before a problem is left as a doubt
 cards_per_call = 25      # cards per reviewer call (a verb's conjugation is one call of its own)

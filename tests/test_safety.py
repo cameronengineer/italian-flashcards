@@ -132,7 +132,11 @@ class GenerationTests(unittest.TestCase):
         c.execute("UPDATE ai_jobs SET status='done'")
         self.assertFalse(queue._enqueue(c, "lexeme_enrich", "x", 1, {**payload, "dictionary_version": "new"}))
         self.assertEqual(c.execute("SELECT status FROM ai_jobs").fetchone()[0], "done")
-        self.assertTrue(queue._enqueue(c, "lexeme_enrich", "x", 1, {**payload, "italian": "la casetta"}))
+        # Nor by a correction to the word; a new dictionary meaning is a real change.
+        self.assertFalse(queue._enqueue(c, "lexeme_enrich", "x", 1, {**payload, "italian": "le case"}))
+        evidence = {"candidates": [{"source_id": "m1", "glosses": ["house"]}]}
+        payload |= {"meaning_evidence": evidence, "_meaning_ids": {"m1": "dictionary:a"}}
+        self.assertTrue(queue._enqueue(c, "lexeme_enrich", "x", 1, payload))
 
     def test_failed_jobs_stay_failed_when_reopened(self):
         c = database(self)

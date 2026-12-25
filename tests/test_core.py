@@ -179,8 +179,8 @@ class IntegrityTests(unittest.TestCase):
         self.assertNotIn("review", blocked)  # Claude's flag is never a reason to wait
         f = desired(c)
         c.execute(
-            "INSERT INTO audits(natural_key,direction,card_hash,verdict) VALUES(?, 'note', ?, 'fail')",
-            (f["Key"], quality.note_hash(f)),
+            "INSERT INTO audit_reviews(card_hash,rules,outcome) VALUES(?,?,'unresolved')",
+            (quality.note_hash(f), quality.AUDIT_RULES_VERSION),
         )
         self.assertNotIn("failed audit", quality.reasons(c, f["Key"], "x", f))
         from dataclasses import replace

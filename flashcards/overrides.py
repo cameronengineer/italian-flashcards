@@ -10,9 +10,11 @@ SIMPLE = {"display", "gender", "plural", "english_plural", "ipa", "etymology"}
 #: All are set by the audit: form_prompts {"tense|subject": English} for verb-form
 #: cards, form_drops {"tense|subject": reason} for forms that are not natural Italian
 #: (a noun phrase's "tense" is its kind and its subject the number: "prep-su|plural"),
-#: dropped_examples [film line, …] that show another word (lexicon.film_examples).
+#: dropped_examples [film line, …] that show another word (lexicon.film_examples),
+#: dropped_warnings ["il porto = port", …] that don't help (kept_warnings).
 FORM_FIELDS = {"form_prompts", "form_drops"}
-OUTSIDE_LEXEME = FORM_FIELDS | {"dropped_examples"}
+DROPPED_LINES = {"dropped_examples", "dropped_warnings"}
+OUTSIDE_LEXEME = FORM_FIELDS | DROPPED_LINES
 SUPPORTED = SIMPLE | {"forms", "senses", "fact"} | OUTSIDE_LEXEME
 
 
@@ -31,10 +33,10 @@ def set_override(conn, lexeme_id, field, value, *, reason="JSONL edit", author="
         raise ValueError(f"{field} must be text or null")
     if field in {"forms", "fact"} and not isinstance(value, dict):
         raise ValueError(f"{field} must be an object")
-    if field == "dropped_examples" and not (
+    if field in DROPPED_LINES and not (
         isinstance(value, list) and value and all(isinstance(v, str) and v for v in value)
     ):
-        raise ValueError("dropped_examples must be a list of film lines")
+        raise ValueError(f"{field} must be a list of lines")
     if field in FORM_FIELDS and (
         not isinstance(value, dict)
         or any(k.count("|") != 1 or not isinstance(v, str) or not v.strip() for k, v in value.items())
@@ -237,6 +239,21 @@ def phrase_changes(conn, field: str) -> dict[tuple[str, str, str], str]:
             if "-" in kind:
                 out[lid, kind, number] = text
     return out
+
+
+def kept_warnings(conn, found: dict[str, dict[str, list[tuple[str, str]]]]) -> dict:
+    """``confusables.find``'s boxes without the lines the audit took off a word."""
+    dropped = {
+        r[0]: set(json.loads(r[1]))
+        for r in conn.execute("SELECT lexeme_id, value_json FROM overrides WHERE field='dropped_warnings'")
+    }
+    return {
+        lid: {
+            box: [(it, en) for it, en in lines if f"{it} = {en}" not in dropped.get(lid, ())]
+            for box, lines in boxes.items()
+        }
+        for lid, boxes in found.items()
+    }
 
 
 def own_facts(conn) -> dict[str, dict]:
