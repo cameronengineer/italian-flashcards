@@ -191,6 +191,10 @@ _BOTH_AUXILIARIES = {
     "continuare": ("continue", _PEOPLE),  # ho continuato a leggere, la festa è continuata
     "fallire": ("fail", _PEOPLE),
     "proseguire": ("go on", _PEOPLE),
+    "procedere": (  # ho proceduto all'analisi, sono proceduto lentamente
+        "proceed",
+        {"avere": "for carrying on with something", "essere": "for moving forward or how things go"},
+    ),
     "passare": ("pass", _OBJECT),  # ho passato l'esame, il tempo è passato
     "penetrare": ("penetrate", _OBJECT),
     "risalire": ("go back up", _OBJECT),

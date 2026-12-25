@@ -57,6 +57,15 @@ class Pictures(unittest.TestCase):
         lexicon._assign_images(self.conn)
         self.assertEqual((self.key("often"), self.key("thick")), ("spesso", "spesso"))
 
+    def test_a_picture_drawn_for_the_word_is_found_after_an_older_database_is_restored(self):
+        lexeme(self.conn, "thick", pos="adj", lemma="spesso")
+        self.conn.execute("UPDATE lexemes SET image_key='spesso'")
+        self.had_card("thick")
+        own = lexicon.own_image_key("spesso", "adj")
+        with patch.object(lexicon, "image_exists", lambda key: key in ("spesso", own)):
+            lexicon._assign_images(self.conn)
+        self.assertEqual((self.key("often"), self.key("thick")), ("spesso", own))
+
     def test_a_film_word_needs_its_own_picture_once_it_gets_a_card(self):
         lexeme(self.conn, "thick", pos="adj", lemma="spesso")
         self.conn.execute("UPDATE lexemes SET image_key='spesso'")

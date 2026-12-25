@@ -303,14 +303,43 @@ def box_html(boxes: dict[str, list[tuple[str, str]]]) -> str:
 
 _PARTICLES = "to|for|of|at|in|on|with|about|from|by"
 _OPTIONAL_PARTICLE = re.compile(rf"\(({_PARTICLES})\)")
+_FINAL_FOR = re.compile(r" for$")
 
 
 def front(english: str, hint: str, labels: str) -> tuple:
     """What a learner reads on an English → Italian front, equal for fronts that
     ask the same thing: "I knew / I used to know" and "I used to know / I knew",
-    "I will wait (for)" and "I will wait for"."""
+    "I will wait (for)", "I will wait for" and "I will wait"."""
     english = _OPTIONAL_PARTICLE.sub(r"\1", " ".join(english.lower().split()))
-    return frozenset(e.strip(" !?.") for e in english.split(" / ")), hint.lower(), labels
+    renderings = (_FINAL_FOR.sub("", e.strip(" !?.")) for e in english.split(" / "))
+    return frozenset(renderings), hint.lower(), labels
+
+
+def same_question(fronts: dict[tuple, list[tuple[str, str]]]) -> dict[tuple, set[tuple]]:
+    """Front → the other fronts that ask the same thing for some of its words.
+
+    ``fronts`` holds the (word id, Italian) of the cards with each ``front``. Fronts
+    that share one rendering ("I notice / I am noticing" and "I notice / I realize")
+    count only for two words that also share a whole front somewhere (accorgersi and
+    notare in another tense): then both words fit the meaning, not just this English."""
+    rivals = {
+        frozenset((a, b))
+        for cards in fronts.values()
+        for a, a_italian in cards
+        for b, b_italian in cards
+        if a != b and a_italian != b_italian
+    }
+    sharing = defaultdict(set)
+    for front_, _cards in fronts.items():
+        for rendering in front_[0]:
+            sharing[rendering, *front_[1:]].add(front_)
+    out = defaultdict(set)
+    for front_, cards in fronts.items():
+        for rendering in front_[0]:
+            for other in sharing[rendering, *front_[1:]] - {front_}:
+                if any(frozenset((a, b)) in rivals for a, _ in cards for b, _ in fronts[other]):
+                    out[front_].add(other)
+    return out
 
 
 @dataclass(frozen=True)

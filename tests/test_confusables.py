@@ -340,8 +340,33 @@ class SameEnglishBuildTests(unittest.TestCase):
         self.assertEqual(hints["so"], "a fact")
         self.assertEqual(hints["conosco"], "a person, place")
         self.assertEqual((hints["sai"], hints["conosci"]), ("", ""))
-        self.assertEqual(hints["sapere"], "formal · a fact")  # the formal you stays marked
+        self.assertEqual(hints["sapere"], "formal you · a fact")
         self.assertEqual(b.ambiguous, [])
+
+    def test_fronts_that_share_one_rendering_are_told_apart_only_for_words_that_clash_anyway(self):
+        def said(person, sapere, conoscere):
+            for lid, english in (("s", sapere), ("c", conoscere)):
+                self.c.execute(
+                    "UPDATE form_prompts SET english=? WHERE lexeme_id=? AND tense='presente' AND person=?",
+                    (english, lid, person),
+                )
+
+        said("tu", "you know / you know how", "you know / you meet")
+        _b, cards = self.forms()
+        self.assertEqual(cards["sai"]["fields"]["Hint"], "a fact")
+        self.assertEqual(cards["conosci"]["fields"]["Hint"], "a person, place")
+        said("io", "I know how", "I meet")  # no front in common now: "you know" is a coincidence
+        self.c.execute("UPDATE form_prompts SET english='Meet!' WHERE lexeme_id='c' AND tense='imperativo'")
+        _b, cards = self.forms()
+        self.assertEqual({n["fields"]["Hint"] for n in cards.values()}, {"", "formal"})
+
+    def test_a_missing_for_is_still_the_same_question(self):
+        fronts = {
+            C.front(e, "", "verb")
+            for e in ("I wait (for) / I am waiting", "I wait for / I am waiting for", "I am waiting / I wait")
+        }
+        self.assertEqual(len(fronts), 1)
+        self.assertNotEqual(C.front("I look", "", "verb"), C.front("I look at", "", "verb"))
 
     def test_a_card_that_waits_for_its_image_still_counts(self):
         with patch.object(notes, "image_exists", return_value=False):

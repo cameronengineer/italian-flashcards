@@ -261,6 +261,44 @@ class LinguisticCorpusTests(unittest.TestCase):
             with self.subTest(plural=plural):
                 self.assertEqual(italian.plural_display(plural, gender), shown)
 
+    def test_a_noun_in_a_has_a_plural_for_men_and_one_for_women(self):
+        conn = database(self)
+        for lid, lemma, plural in (("c", "collega", "colleghi"), ("k", "cliente", "clienti")):
+            lexeme(conn, lid, lemma=lemma)
+            conn.execute("UPDATE lexemes SET plural=?, gender='both' WHERE id=?", (plural, lid))
+            overrides.save_senses(conn, lid, [{"prompt": "person"}], "claude:test")
+        b = notes._Builder(conn)
+        shown = {
+            r["lemma"]: b._details(r)[0].split("plural: ")[1] for r in conn.execute("SELECT * FROM lexemes")
+        }
+        self.assertEqual(shown["collega"], "i colleghi / le colleghe")
+        self.assertNotIn("/ le", shown["cliente"])
+
+    def test_verbs_whose_pronouns_are_already_elided(self):
+        self.assertEqual(italian.contracted("aspettarsela", "me l'aspetto"), "me l'aspetto")
+        self.assertEqual(italian.contracted("avercela", "ce la ho"), "ce l'ho")
+        self.assertIsNone(italian._clitic("gettare perle ai porci"))
+
+    def test_attached_pronouns_do_not_make_a_verb_irregular(self):
+        present = (
+            "ce la metto",
+            "ce la metti",
+            "ce la mette",
+            "ce la mettiamo",
+            "ce la mettete",
+            "ce la mettono",
+        )
+        persons = ("io", "tu", "lui_lei", "noi", "voi", "loro")
+        info = {
+            "past_participle": "messacela",
+            "irregular": True,
+            "forms": {
+                "presente": dict(zip(persons, present, strict=True)),
+                "futuro_semplice": {"io": "ce la metterò"},
+            },
+        }
+        self.assertEqual(italian.irregularities("mettercela", info), ["irregular past participle"])
+
     def test_adjectives_without_a_dictionary_entry_get_their_regular_forms(self):
         for word, shown in (
             ("ferito", "ferito ferita feriti ferite"),
