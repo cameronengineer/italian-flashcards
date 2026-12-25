@@ -469,6 +469,10 @@ backs up the whole Anki collection — every deck, note, card and review, withou
 media — to `backups/anki/` (newest 5, plus the first of each of the last 14 days; restore by quitting Anki and putting the
 unzipped `collection.anki2` back in your profile folder). One run at a time (`database.sqlite.lock`).
 
+Those copies are on the same disk as everything else. Set `[backups] mirror_dir` in
+`settings.toml` to a folder on another disk (or a synced one) and each run also keeps a copy
+of the backups, the audio and the pictures there.
+
 To go back to a database backup, copy it over `database.sqlite` while nothing is running
 (delete `database.sqlite-wal` and `database.sqlite-shm` if they are there) and run
 `./run.sh`. Your own edits in `lexicon/lexemes.jsonl` are kept, even those made
