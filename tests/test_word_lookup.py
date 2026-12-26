@@ -15,6 +15,8 @@ from flashcards import kaikki, lexicon, lists
 from flashcards.domain import ListDef
 from flashcards.italian import cognate
 
+from .support import database
+
 WORDS = json.loads((Path(__file__).parent / "fixtures" / "wiktionary_words.json").read_text(encoding="utf-8"))
 HEADERS = {
     "csv": "italian,english",
@@ -267,6 +269,37 @@ class CognateTests(DictionaryTests):
                 self.assertEqual(found, rule)
                 self.assertGreaterEqual(score, 0.88)
         self.assertLess(cognate("stazione", "house")[0], 0.88)
+
+
+class SyncTests(DictionaryTests):
+    def sync(self, conn, *sources):
+        with (
+            patch.object(lists, "load", return_value=list(sources)),
+            patch.object(lists, "validate", return_value=[]),
+            patch.object(lexicon, "INPUTS_DIR", self.folder),
+            patch("flashcards.paths.PROJECT_ROOT", self.folder),
+        ):
+            lexicon.sync(conn)
+
+    def test_a_list_without_english_does_not_undo_the_choice_of_one_with_it(self):
+        film = self.source("subtlex", "radio;4,9;NOM;radio", name="film")
+        course = self.source("csv", "la radio,radio", "il riso,rice", name="course")
+        frequency = self.source(
+            "subtlex", "radio;4,9;NOM;radio", "riso;3,8;NOM;riso", "pesca;3,9;NOM;pesca", name="frequency"
+        )
+        conn = database(self)
+        for run in ("first", "again"):
+            self.sync(conn, film, course, frequency)
+            words = {r["lemma"]: r for r in conn.execute("SELECT * FROM lexemes")}
+            with self.subTest(run=run):
+                radio, riso = words["radio"], words["riso"]
+                self.assertEqual((radio["display"], radio["plural"]), ("la radio", None))
+                self.assertIn("English radio", radio["etymology"])
+                self.assertEqual((riso["display"], riso["plural"]), ("il riso", "risi"))
+                self.assertIn("oryza", riso["etymology"])
+                # How common they are, and an IPA the right entry lacks, still come from it.
+                self.assertEqual((riso["zipf"], radio["ipa"]), (3.8, "/ˈra.djo/"))
+                self.assertEqual(words["pesca"]["display"], "la pesca")
 
 
 if __name__ == "__main__":
