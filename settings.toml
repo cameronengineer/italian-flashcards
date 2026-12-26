@@ -17,7 +17,8 @@ concurrency = 4          # calls in flight at once
 # "wait" = pause until the limit resets, then carry on.
 on_limit = "stop"
 # Logged out / offline / overloaded (and the usage limit with on_limit = "wait"):
-# pause all AI work and retry every N minutes until it works again.
+# try Claude again every N minutes. Images, syncing and audio go on meanwhile; then
+# the run waits. The same goes for Codex.
 unavailable_retry_minutes = 5
 # Give up after this many minutes of waiting (0 = wait as long as it takes).
 max_unavailable_minutes = 0

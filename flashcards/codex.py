@@ -2,14 +2,15 @@
 
 ``codex exec`` runs non-interactively in a scratch directory with its
 built-in image generation; we ask it to save one PNG there, then copy it
-into ``media/images/<md5(image_key)>.png``. Plan limits and outages pause
-image work (the same wait-and-retry gate as Claude); text AI is unaffected.
-Existing images are never overwritten or deleted.
+into ``media/images/<md5(image_key)>.png``. Text AI is unaffected by its
+limits and outages. Existing images are never overwritten or deleted.
 
 A run makes as many images as the plan allows. When Codex says it can't make
 more (usage limit, credits used up, logged out), image work stops for the rest
 of the run (:func:`stopped`) instead of waiting; the remaining images are made
-by a later run, once the time Codex gave (:func:`reset_time`) has passed. Network and server errors are still waited out.
+by a later run, once the time Codex gave (:func:`reset_time`) has passed.
+After a network or server error the queue does other work and tries again every
+few minutes, as it does for Claude (:class:`flashcards.ai.Gate`).
 """
 
 from __future__ import annotations
