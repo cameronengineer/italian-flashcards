@@ -363,10 +363,11 @@ def enrich(run: Run, conn) -> None:
                 if ai.limit_reached() or ai.gate.retry_in() == math.inf:
                     delay = None  # cooling-down jobs need Claude too: nothing to wait for
                 down = queue.out_of_reach(conn, images=images_left != 0)
+                if down and media_due:
+                    media_so_far(run, conn)
+                    media_due = False
+                    continue  # that took a while: something may be due by now
                 if down and (delay is None or down.retry_in() <= delay):
-                    if media_due:
-                        media_so_far(run, conn)
-                        media_due = False
                     if down.wait():
                         raise KeyboardInterrupt
                     continue
