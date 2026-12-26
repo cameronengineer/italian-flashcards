@@ -98,6 +98,38 @@ class ClaudeDrainTests(unittest.TestCase):
         self.drain(run_text).assert_not_called()  # the next round in the same run
 
 
+class SettledAudioTests(unittest.TestCase):
+    def test_before_a_wait_no_word_gets_audio_that_claude_may_still_change(self):
+        from flashcards.commands import media
+
+        c = database(self)
+        waiting = {
+            "a": ("noun_number", "pending"),  # l'occhiale may become gli occhiali
+            "b": ("lexeme_enrich", "running"),
+            "c": ("noun_number", "done"),
+            "d": ("cue_check", "pending"),  # only its English may change
+            "e": ("image", "pending"),
+            None: None,  # a card without a word of its own
+        }
+        for i, (lid, job) in enumerate(waiting.items()):
+            if job:
+                lexeme(c, lid=lid, lemma=lid)
+                c.execute("INSERT INTO ai_jobs(kind,subject,status) VALUES(?,?,?)", (job[0], lid, job[1]))
+            c.execute(
+                "INSERT INTO v4_notes(key,lexeme_id,card_type,deck,fields_json,fields_hash,tags,sort_order,"
+                "ready,audio_text) VALUES(?,?,'vocab','D','{}','h','',?,1,?)",
+                (f"k{i}", lid, i, f"testo {lid}"),
+            )
+        with (
+            patch.object(media, "require_current_notes"),
+            patch.object(media, "reasons", return_value=[]),
+        ):
+            self.assertEqual(len(media._audio_texts(c)), 6)
+            self.assertEqual(
+                media._audio_texts(c, settled=True), ["testo c", "testo d", "testo e", "testo None"]
+            )
+
+
 class AudioStopTests(unittest.TestCase):
     def client(self, error):
         def convert(**kw):

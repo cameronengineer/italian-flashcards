@@ -158,12 +158,32 @@ class DrainTests(QueueCase):
         self.assertEqual(result["phrase_enrich"], {"done": 6, "failed": 0})
         self.assertEqual(self.left(), [("image", "pending", None, 0)] * 5)
         self.assertIsNone(codex.stopped())
-        self.codex_offline = False
-        self.now += 5 * MINUTE
-        # A try that found Codex offline doesn't use up the limit.
-        self.codex.pause(AIUnavailable(NO_CODEX))
-        self.now += 5 * MINUTE
-        self.assertEqual(queue.drain(self.c, image_limit=3)["image"], {"done": 3, "failed": 0})
+
+    def test_a_try_that_found_codex_offline_does_not_use_up_the_image_limit(self):
+        self.jobs(phrases=1, images=5)
+        made, tries = threading.Semaphore(0), []
+
+        def write(task):  # keeps the drain going until the images are made
+            self.assertTrue(made.acquire(timeout=5) and made.acquire(timeout=5))
+            return self.write(task)
+
+        def draw(job, _conn, _lock):
+            tries.append(job["subject"])
+            if len(tries) <= 4:
+                raise AIUnavailable(NO_CODEX)
+            made.release()
+            return True
+
+        with (
+            patch("time.monotonic", REAL_CLOCK),
+            patch.object(ai, "_outage", return_value=(0.02, "can't be reached (network)")),
+            patch.object(ai, "_claude_code", side_effect=write),
+            patch.object(queue, "_run_image", side_effect=draw),
+        ):
+            result = queue.drain(self.c, image_limit=2)
+        self.assertEqual(
+            result, {"image": {"done": 2, "failed": 0}, "phrase_enrich": {"done": 1, "failed": 0}}
+        )
 
     def test_claude_is_tried_again_while_an_image_is_still_drawn(self):
         self.jobs(phrases=6, images=1)
@@ -234,6 +254,7 @@ class RunTests(QueueCase):
     def setUp(self):
         super().setUp()
         self.no_audio = 0  # cards still without audio
+        self.settled = []  # for each time audio was made: only for words Claude is done with?
         for p in (
             patch.object(pipeline, "build"),
             patch.object(pipeline, "publish", side_effect=self.sync),
@@ -261,7 +282,8 @@ class RunTests(QueueCase):
         self.calls.append("sync")
         return "synced"
 
-    def record(self, *, workers, limit):
+    def record(self, *, workers, limit, settled):
+        self.settled.append(settled)
         made = self.no_audio if limit is None else min(limit, self.no_audio)
         self.no_audio -= made
         self.calls.append(f"audio {made}")
@@ -293,6 +315,7 @@ class RunTests(QueueCase):
         self.assertEqual(self.left(), [])
         self.assertEqual(self.waits, [5 * MINUTE] * 9)
         self.assertEqual([c for c in self.calls if c.startswith("audio")], ["audio 3", "audio 5"])
+        self.assertEqual(self.settled, [True, False])
         self.assertEqual(run.summary["stages"]["audio"]["generated"], 8)
         self.assertEqual(self.said("8 new recordings (3 of them during the wait)"), 1)
         self.assertEqual((self.said("its work is put back"), self.said("still waiting")), (1, 1))

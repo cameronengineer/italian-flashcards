@@ -38,14 +38,25 @@ from ..assets import record, locate, valid_image
 from ..quality import reasons, require_current_notes
 
 
-def _audio_texts(conn, decks: list[str] | None = None) -> list[str]:
-    """Audio still worth generating: ready notes, in study order."""
+#: Jobs that can still change a word's Italian (a noun card may become its plural).
+_CHANGES_ITALIAN = ("lexeme_enrich", "phrase_enrich", "noun_number")
+
+
+def _audio_texts(conn, decks: list[str] | None = None, *, settled: bool = False) -> list[str]:
+    """Audio still worth generating: ready notes, in study order. ``settled``: leave out
+    words with a job waiting that can still change their Italian."""
     require_current_notes(conn)
     where = "WHERE ready=1 AND audio_text IS NOT NULL AND audio_text != ''"
     params: list = []
     if decks:
         where += f" AND deck IN ({','.join('?' * len(decks))})"
         params = list(decks)
+    if settled:
+        where += (
+            " AND coalesce(lexeme_id,'') NOT IN (SELECT subject FROM ai_jobs WHERE status IN ('pending','running') "
+            f"AND kind IN ({','.join('?' * len(_CHANGES_ITALIAN))}))"
+        )
+        params += _CHANGES_ITALIAN
     # Study order, with Dormant verb forms (suspended in Anki) last.
     rows = conn.execute(
         f"SELECT * FROM v4_notes {where} ORDER BY instr(' ' || tags || ' ', ' fc::dormant ') > 0, sort_order",
@@ -141,12 +152,18 @@ def _speak(client, text: str, dest: Path, stop: _Stop) -> None:
     raise RuntimeError("ElevenLabs still busy after 8 tries")
 
 
-def generate_audio(workers: int = 10, limit: int | None = None, decks: list[str] | None = None) -> dict:
+def generate_audio(
+    workers: int = 10,
+    limit: int | None = None,
+    decks: list[str] | None = None,
+    *,
+    settled: bool = False,
+) -> dict:
     if report.VERBOSE:
         print_banner("media: generate audio (ElevenLabs)")
     ensure_dirs()
     with closing(connect()) as conn:
-        texts = _audio_texts(conn, decks=decks)
+        texts = _audio_texts(conn, decks=decks, settled=settled)
     pending_all = [
         t
         for t in texts

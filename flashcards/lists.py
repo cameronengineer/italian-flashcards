@@ -356,6 +356,13 @@ def _first_variant(text: str) -> str:
     return re.sub(r"/[^\s/]*", "", text).strip()
 
 
+#: One noun in both genders: 'lo studente/la studentessa', but not 'il duomo/la cattedrale'.
+_BOTH_GENDERS = re.compile(
+    r"((?:(?:il|lo|la|i|gli|le|uno?|una) |l'|un')(\w{2,})\w{0,3})"
+    r"/(?:(?:il|lo|la|i|gli|le|uno?|una) |l'|un')\2\w*"
+)
+
+
 def is_phrase(text: str) -> bool:
     words = text.replace("…", " ").split()
     return len(words) >= 3 or "..." in text or "…" in text or text.rstrip().endswith(("?", "."))
@@ -411,10 +418,10 @@ def _read_csv(l: ListDef) -> list[Item]:
                 Item(raw, lemma, "letter", english, display=raw, context={"variants": raw.split(" / ")})
             )
             continue
-        variant = _first_variant(raw)
-        if is_phrase(variant) and not l.pos:
+        if is_phrase(raw) and not l.pos and not _BOTH_GENDERS.fullmatch(raw):
             out.append(Item(raw=raw, lemma=raw, pos="phrase", english=english, display=raw))
             continue
+        variant = _first_variant(raw)
         article, word = split_article(variant) if not l.pos or l.pos == "noun" else (None, variant)
         bare = word.strip("!¡?¿.,;: ")
         out.append(

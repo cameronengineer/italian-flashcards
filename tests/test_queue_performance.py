@@ -311,6 +311,57 @@ class ImageSlotTests(unittest.TestCase):
         )
         self.assertEqual(sorted(self.status().values()), ["done"] * 7 + ["pending"] * 2)
 
+    def test_claude_starts_a_new_wave_only_when_the_last_one_is_finished(self):
+        for i in range(9):
+            self.phrase(f"p{i}", i)
+        for i in range(4):
+            self.image(f"x{i}", i)
+        in_flight = []
+        real_claim = queue._Drain.claim
+
+        def claim(drain, running):
+            claimed = real_claim(drain, running)
+            in_flight.append(sum(kind != "image" for kind, *_ in [*running, *claimed]))
+            return claimed
+
+        def provider(task):
+            (item,) = task_input(task)["phrases"]
+            if item["id"] == "p0":
+                self.wait_for_images(4)  # the fourth is claimed while p0 is still written
+            return phrase_result([item["id"]])
+
+        with patch.object(queue, "plan"), patch.object(queue._Drain, "claim", claim):
+            result = self.drain(lambda _subject: None, provider)
+        self.assertEqual(result["phrase_enrich"], {"done": 9, "failed": 0})
+        self.assertEqual(max(in_flight), 4)
+
+    def test_an_interrupted_plan_leaves_nothing_behind_for_an_image_to_save(self):
+        self.phrase("p")
+        self.image("x", 0)
+        interrupted, held = threading.Event(), []
+
+        def plan(conn):
+            if not self.status()["p"] == "done":
+                return
+            held.append(locks[0].locked())  # images may be running: nobody else writes now
+            conn.execute("UPDATE ai_jobs SET priority=999 WHERE subject='p'")
+            interrupted.set()
+            raise KeyboardInterrupt
+
+        def client(conn, lock):
+            locks.append(lock)
+            return ai.AI(conn, lock)
+
+        locks = []
+        with (
+            patch.object(queue, "AI", side_effect=client),
+            patch.object(queue, "plan", side_effect=plan),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            self.drain(lambda _s: self.assertTrue(interrupted.wait(5)), lambda _t: phrase_result(["p"]))
+        self.assertEqual((held, self.status()["x"]), ([True], "done"))
+        self.assertEqual(self.c.execute("SELECT priority FROM ai_jobs WHERE subject='p'").fetchone()[0], 0)
+
     def test_two_words_with_one_picture_are_never_drawn_at_once(self):
         self.image("first", 0, key="same")
         self.image("second", 1, key="same")

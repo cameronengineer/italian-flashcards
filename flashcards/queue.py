@@ -1415,7 +1415,7 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
 
 def images_wait(conn) -> str | None:
     """'wait until 17:10 (ChatGPT's usage limit)' while the time Codex gave in an
-    earlier run is still to come, or None: ask as usual."""
+    earlier run is still to come: only one image is tried. None: ask as usual."""
     row = conn.execute("SELECT value FROM metadata WHERE key='images_wait'").fetchone()
     if not row:
         return None
@@ -1468,6 +1468,7 @@ class _Drain:
         self.batch_no = 0
         self.images_started = 0
         self.images_failed_in_a_row = 0
+        self.probing = False  # ChatGPT's limit should still apply: one image at a time finds out
         self.lock = threading.Lock()
         self.client = AI(conn, self.lock)
         self.owner = uuid4().hex
@@ -1557,17 +1558,23 @@ class _Drain:
             report.detail("  Images skipped ([run] image_limit = 0; pass --images N to make some).")
         elif "image" in kinds and codex.stopped():
             kinds.remove("image")  # already said when it happened
-        elif "image" in kinds and (until := images_wait(self.conn)):
-            kinds.remove("image")
-            report.detail(f"  Images {until}.")  # a run says it before its first round
-        elif "image" in kinds and not codex.logged_in():
-            kinds.remove("image")
-            codex.stop("Codex is not logged in (run `codex login` once)")
-            report.line(f"images skipped: {codex.stopped()}")
-        if "image" in kinds:  # Codex is asked again: any earlier reset time is over
-            with transaction(self.conn):
-                self.conn.execute("DELETE FROM metadata WHERE key='images_wait'")
+        elif "image" in kinds:
+            said, codex.logged_out = codex.logged_out, not codex.logged_in()
+            if codex.logged_out:
+                kinds.remove("image")
+                if not said:
+                    report.line(f"images skipped: {codex.LOGGED_OUT}")
+        if "image" in kinds:
+            self.probing = (until := images_wait(self.conn)) is not None
+            if until:
+                report.detail(f"  Images {until}; trying one.")
+            else:
+                self.forget_reset()
         return kinds
+
+    def forget_reset(self) -> None:
+        with self.lock, transaction(self.conn):
+            self.conn.execute("DELETE FROM metadata WHERE key='images_wait'")
 
     def stop_images(self) -> None:
         self.available = [k for k in self.available if k != "image"]
@@ -1582,6 +1589,8 @@ class _Drain:
         drawing = sum(kind == "image" for kind, *_ in running)
         texts = gate.slots(self.workers) if drawing == len(running) else 0
         images = codex.gate.slots(self.image_slots) - drawing
+        if self.probing:
+            images = min(images, 1 - drawing)
         if self.image_limit is not None:
             images = min(images, self.image_limit - self.images_started)
         if self.images_failed_in_a_row:  # no more at once than may still fail before images stop
@@ -1694,7 +1703,7 @@ class _Drain:
             self.succeeded(kind, jobs, label, done, seconds, counts)
 
     def remember_reset(self, reason) -> None:
-        """Keep the time Codex gave: until then later runs don't ask it (``images_wait``)."""
+        """Keep the time Codex gave: until then later runs try only one image (``images_wait``)."""
         until = codex.reset_time(reason)
         if until:
             with self.lock, transaction(self.conn):
@@ -1716,6 +1725,10 @@ class _Drain:
         self.finished.add(kind)
         if kind == "image":
             self.images_failed_in_a_row = 0
+            if self.probing:  # an image asked for after the limit was noted: it is over
+                self.probing = False
+                self.forget_reset()
+                report.line("images     ▶ ChatGPT makes images again — carrying on")
         with self.lock:  # workers share this connection
             left = self.conn.execute(
                 "SELECT count(*) FROM ai_jobs WHERE kind=? AND status IN ('pending','running')",
