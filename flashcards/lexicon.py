@@ -140,6 +140,16 @@ def shown_image(conn: sqlite3.Connection, key: str | None) -> str | None:
 # ── Resolution ─────────────────────────────────────────────────────────────
 
 
+def _own_word(item: lists_mod.Item) -> bool:
+    """Never taught as a form of another word: a pronoun or article (ti is not tu, nor gli
+    la), and an adjective or noun with an entry of its own, if as another part of speech
+    (tale, not talo). A verb form stays one, even if it is an adjective too (formato)."""
+    return item.pos in ("pron", "article") or (
+        item.pos in ("adj", "noun")
+        and any(e.get("pos") not in ("name", "character") for e in kaikki.entries(item.lemma))
+    )
+
+
 def _pick_entry(item: lists_mod.Item) -> dict | None:
     if not kaikki.available() or not item.lemma:
         return None
@@ -156,7 +166,7 @@ def _pick_entry(item: lists_mod.Item) -> dict | None:
         found = [e for e in kaikki.entries(item.lemma) if _POS_FROM_KAIKKI.get(e.get("pos")) == item.pos]
     if not found and not item.pos:
         found = [e for e in kaikki.entries(item.lemma) if e.get("pos") not in ("name", "character")]
-    if not found and " " not in item.lemma:
+    if not found and " " not in item.lemma and not _own_word(item):
         # An inflected form in the list (CILS "tante") → its lemma ("tanto").
         for lemma, pos, _tags in kaikki.lemmas_for(item.lemma):
             if want and pos != want:
@@ -222,6 +232,12 @@ def _resolve(item: lists_mod.Item, l: lists_mod.ListDef) -> dict:
             info = kaikki.verb_info(entry)
             rec["forms_json"] = json.dumps(info, ensure_ascii=False)
             rec["irregular"] = 1 if info.get("irregular") else 0
+    elif pos in ("pron", "article", "adj", "adv", "conj"):
+        # Listed as another part of speech (questo, ogni: det): said the same, unless it
+        # can be said in two ways (però; pero without its accent).
+        said = {kaikki.ipa(e) for e in kaikki.entries(item.lemma) if e.get("pos") != "name"} - {None}
+        if len(said) == 1:
+            rec["ipa"], prov["ipa"] = said.pop(), "kaikki"
     if pos == "noun":
         rec["gender"] = rec["gender"] or item.gender
         display = noun_display(lemma, rec["gender"])
