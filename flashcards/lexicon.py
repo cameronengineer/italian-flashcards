@@ -170,7 +170,8 @@ def _pick_entry(item: lists_mod.Item) -> dict | None:
 
     def score(entry):
         words = set(re.findall(r"[a-z]+", " ".join(kaikki.glosses(entry)).lower()))
-        return len(evidence & words)
+        # The list's article decides between equals: il capitale, la capitale = capital.
+        return len(evidence & words), bool(item.gender) and kaikki.gender(entry) in (item.gender, "both")
 
     return max(found, key=score)
 

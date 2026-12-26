@@ -81,6 +81,18 @@ class ChoiceTests(DictionaryTests):
             kind="cils",
         )
 
+    def test_the_article_decides_when_the_english_fits_both(self):
+        self.check(
+            ("display", "gender"),
+            {
+                "la capitale,capital": ("la capitale", "feminine"),
+                "il capitale,capital": ("il capitale", "masculine"),
+                "la fine,end": ("la fine", "feminine"),
+                "il fine,end": ("il fine", "masculine"),
+                "il collega,colleague": ("il/la collega", "both"),  # the dictionary knows more
+            },
+        )
+
     def test_without_a_part_of_speech_the_english_decides_that_too(self):
         self.check(
             ("lemma", "pos", "ipa"),
