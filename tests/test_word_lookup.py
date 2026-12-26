@@ -241,6 +241,11 @@ class SpellingTests(DictionaryTests):
             },
         )
 
+    def test_an_apostrophe_typed_for_an_accent_never_makes_it_another_word(self):
+        for row, other in (("la citta',x", "citta"), ("e',x", "e")):  # a girl, and
+            with self.subTest(row=row):
+                self.assertNotEqual(self.look_up(row)["lemma"], other)
+
     def test_capitals(self):
         self.check(
             ("lemma", "display"),
