@@ -44,7 +44,7 @@ from .ai import AI, LimitReached
 from .assets import locate
 from .facts import normalise as fact_key
 from .italian import noun_display
-from .lexicon import film_examples
+from .lexicon import film_examples, new_picture
 from .pool import run_pool
 from .settings import settings
 from .tasks import (
@@ -553,6 +553,7 @@ def apply_changes(conn, unit: Unit, changes: list[dict], reason: str) -> set[str
     senses: dict[str, list[dict]] = {}
     forms: dict[str, dict] = {}
     drops: dict[str, dict] = {}
+    redraw: set[str] = set()
     changed: set[str] = set()
     for ch in changes:
         lid = unit.words[ch["word"]].lexeme_id
@@ -610,6 +611,8 @@ def apply_changes(conn, unit: Unit, changes: list[dict], reason: str) -> set[str
                 author=author,
                 reason=why,
             )
+        elif kind == "picture":
+            redraw.add(lid)
         elif kind == "form_english":
             if lid not in forms:
                 row = conn.execute(
@@ -634,6 +637,11 @@ def apply_changes(conn, unit: Unit, changes: list[dict], reason: str) -> set[str
     for lid, value in drops.items():
         overrides.set_override(conn, lid, "form_drops", value, author=author, reason=f"{reason}: verb forms")
     for lid in changed:
+        overrides.apply(conn, lid)
+    for lid in redraw:  # named after the new meaning, so once that is stored
+        overrides.set_override(
+            conn, lid, "picture", new_picture(conn, lid), author=author, reason=f"{reason}: picture"
+        )
         overrides.apply(conn, lid)
     return changed
 

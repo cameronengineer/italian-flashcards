@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from flashcards import codex, lexicon, notes, overrides, queue
+from flashcards import card_audit, codex, lexicon, notes, overrides, queue
 from flashcards.util import md5_hex
 from tests.support import database, lexeme
 
@@ -98,6 +98,32 @@ class Pictures(unittest.TestCase):
         self.assertEqual(lexicon.shown_image(self.conn, own), own)
         self.assertEqual(lexicon.shown_image(self.conn, "casa"), "casa")
         self.assertIsNone(lexicon.shown_image(self.conn, None))
+
+    def test_a_word_with_a_new_meaning_gets_a_new_picture(self):
+        """The audit made alieno "alien" minutes after its picture was drawn for "averse"."""
+        own = lexicon.own_image_key("spesso", "adv")
+        self.replace_picture("often", own, "spesso")
+        self.drawn.add(own)
+        overrides.save_senses(self.conn, "often", [{"prompt": "frequently"}], "claude:opus")
+        unit = card_audit.Unit([card_audit.Group("often", {"lemma": "spesso"}, [])])
+        change = {"word": "w1", "tense": "", "subject": ""}
+        card_audit.apply_changes(
+            self.conn,
+            unit,
+            [
+                {**change, "change": "picture", "value": "another meaning"},
+                {**change, "change": "meaning", "value": "thickly"},
+            ],
+            "audit",
+        )
+        new = f"{own}::thickly"
+        self.assertEqual(self.key("often"), new)
+        self.assertEqual(lexicon.shown_image(self.conn, new), own)  # until it is drawn
+        lexicon._assign_images(self.conn)
+        self.assertEqual(self.key("often"), new)
+        self.drawn.add(new)
+        lexicon._assign_images(self.conn)
+        self.assertEqual(lexicon.shown_image(self.conn, self.key("often")), new)
 
 
 class ImagePrompt(unittest.TestCase):
