@@ -356,10 +356,9 @@ def _first_variant(text: str) -> str:
     return re.sub(r"/[^\s/]*", "", text).strip()
 
 
-#: One noun in both genders: 'lo studente/la studentessa', but not 'il duomo/la cattedrale'.
+#: One noun in both genders: 'lo studente/la studentessa', by their endings; not 'il duomo/la cattedrale', 'il pane/la pasta' or 'il libro/i libri'.
 _BOTH_GENDERS = re.compile(
-    r"((?:(?:il|lo|la|i|gli|le|uno?|una) |l'|un')(\w{2,})\w{0,3})"
-    r"/(?:(?:il|lo|la|i|gli|le|uno?|una) |l'|un')\2\w*"
+    r"(?:il|lo|uno?) (\w{2,})(?:[oe]?/(?:la|una) \1(?:a|essa|ina)|ore/(?:la|una) \1rice)"
 )
 
 

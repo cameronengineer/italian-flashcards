@@ -48,7 +48,10 @@ class ListRowTests(unittest.TestCase):
                 # Two expressions, or a note that belongs to one: kept whole.
                 "buongiorno / buonasera,good day": ("buongiorno / buonasera", "phrase", None),
                 "la strada / la via,street": ("la strada / la via", "phrase", None),
+                "il direttore/la direttrice,manager": ("direttore", "noun", "masculine"),
                 "il duomo/la cattedrale,cathedral": ("il duomo/la cattedrale", "phrase", None),
+                "il pane/la pasta,bread / pasta": ("il pane/la pasta", "phrase", None),
+                "il libro/i libri,book": ("il libro/i libri", "phrase", None),
                 "avere fame/la sete,to be hungry": ("avere fame/la sete", "phrase", None),
                 "a presto (ciao),see you soon": ("a presto (ciao)", "phrase", None),
             },

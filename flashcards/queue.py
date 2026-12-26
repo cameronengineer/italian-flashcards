@@ -1365,7 +1365,7 @@ def out_of_reach(conn, *, images: bool) -> Gate | None:
             "SELECT DISTINCT kind FROM ai_jobs WHERE status='pending' "
             "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now'))"
         )
-        if (images and not codex.stopped() if kind == "image" else not limit_reached())
+        if (images and not (codex.stopped() or codex.logged_out) if kind == "image" else not limit_reached())
     }
     down = [g for g in waiting if g.retry_in() not in (None, math.inf)]
     return min(down, key=Gate.retry_in, default=None)

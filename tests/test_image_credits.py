@@ -351,6 +351,12 @@ class RememberedResetTests(unittest.TestCase):
             pipeline.enrich(run, self.c)
         draw.assert_called_once()
         self.assertEqual(out.getvalue().count("wait until"), 1)
+        self.assertIn("one is tried now", out.getvalue())
+        run.options = pipeline.RunOptions(skip=frozenset({"enrich", "build", "publish", "export"}))
+        with redirect_stdout(io.StringIO()) as skipped, patch.object(pipeline.report, "VERBOSE", False):
+            pipeline.enrich(run, self.c)
+        self.assertIn("wait until", skipped.getvalue())
+        self.assertNotIn("tried now", skipped.getvalue())
         self.assertNotIn("as many as Codex allows", out.getvalue())
 
 

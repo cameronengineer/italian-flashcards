@@ -32,6 +32,7 @@ class OutageCase(unittest.TestCase):
         codex._stopped.clear()
         self.addCleanup(ai._limit.clear)
         self.addCleanup(codex._stopped.clear)
+        self.addCleanup(setattr, codex, "logged_out", False)
         for p in (
             patch("time.monotonic", side_effect=lambda: self.now),
             patch.object(ai.STOP, "wait", side_effect=self.wait),
@@ -354,6 +355,20 @@ class RunTests(QueueCase):
         self.assertEqual(self.calls[first - 3 : first], ["sync", "audio 5", "sync"])
         self.assertEqual(self.left(), [])
         self.assertEqual(self.claude.waited_seconds(), 0)
+
+    def test_a_logout_during_a_codex_outage_does_not_keep_the_run_going(self):
+        self.jobs(images=2)
+        self.codex_offline, checks = True, []
+
+        def logged_in():
+            checks.append(1)
+            self.assertLess(len(checks), 20, "the run goes round and round")
+            return not self.waits
+
+        with patch.object(codex, "logged_in", side_effect=logged_in):
+            self.run_it()
+        self.assertEqual((self.waits, self.said("not logged in")), ([5 * MINUTE], 1))
+        self.assertEqual(self.left(), [("image", "pending", None, 0)] * 2)
 
     def test_nothing_waits_for_images_that_are_off(self):
         self.jobs(images=2)
