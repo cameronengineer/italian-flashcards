@@ -323,7 +323,8 @@ def enrich(run: Run, conn) -> None:
     if options.images == 0:
         report.item("images", "off ([run] image_limit = 0)")
     elif until := queue.images_wait(conn):
-        report.item("images", f"{until}; one is tried now, in case it is over sooner")
+        trying = options.on("enrich") and queue.pending_counts(conn).get("image")
+        report.item("images", until + ("; one is tried now, in case it is over sooner" if trying else ""))
     elif options.images is None:
         report.item("images", "as many as Codex allows (stops when its usage limit is reached)")
     elif options.images:
