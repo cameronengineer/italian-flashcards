@@ -268,6 +268,8 @@ def resolve(run: Run, conn) -> None:
             "lists",
             f"re-read · {words:,} words in {nlists} lists ({new:,} new)  ({report.duration(time.monotonic() - t)})",
         )
+    for old, new in (stats or {}).get("_renamed", {}).items():
+        report.item("renamed", f"list {old} is now {new} — its cards keep their review history")
     if stats and stats.get("_removed"):
         gone = stats["_removed"]
         report.item(
