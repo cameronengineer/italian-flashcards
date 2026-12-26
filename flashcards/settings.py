@@ -36,7 +36,7 @@ class AISettings:
     #: run carries on; the next run continues the work); "wait" = pause until it resets.
     on_limit: str = "stop"
     #: While Claude is unavailable (logged out, network down; usage limit with
-    #: ``on_limit = "wait"``) all AI work pauses and retries this often.
+    #: ``on_limit = "wait"``) its work is put back and tried again this often.
     unavailable_retry_minutes: float = 5
     #: Claude Code executable.
     claude_cli: str = "claude"

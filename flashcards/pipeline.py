@@ -18,7 +18,9 @@ A run is a fixed sequence of phases. Each is one function below, takes the
     export     lexicon/*.jsonl and one .apkg per deck            6 Anki · final sync
 
 ``build`` and ``publish`` run again after ``enrich`` and after ``audio``, so
-Anki always ends up with what the run produced. ``preflight`` always runs.
+Anki always ends up with what the run produced. When only work for a provider
+that can't be reached is left, ``enrich`` does the audio, copies and sync so far
+before it waits. ``preflight`` always runs.
 
 Nothing is recalculated without a reason: unchanged lists aren't re-read,
 finished AI work is never redone, and Anki only gets the differences.
@@ -26,6 +28,7 @@ finished AI work is never redone, and Anki only gets the differences.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import sys
 import time
@@ -142,6 +145,7 @@ class Run:
     signature: str | None = None  # of the notes at the last successful sync
     anki_backed_up: bool = False
     pending_rejections: int = 0
+    recorded: int = 0  # new audio files so far
     lists: list = field(default_factory=list)
 
     def skipped(self, phase: str) -> str:
@@ -304,7 +308,9 @@ def build(run: Run, conn) -> None:
 def enrich(run: Run, conn) -> None:
     """Claude writes the remaining cards and Codex draws, in rounds. Each round
     ends with build + publish. Each provider stops at its usage limit
-    (``[ai] on_limit``); retry cooldowns are waited out while Claude can still work."""
+    (``[ai] on_limit``); retry cooldowns are waited out while Claude can still work.
+    A provider that can't be reached holds up only its own work: the run waits for it
+    once everything else is done."""
     from . import ai, lexicon, queue
 
     options = run.options
@@ -329,8 +335,8 @@ def enrich(run: Run, conn) -> None:
         pass
     else:
         round_no = 0
+        media_due = True  # audio and a sync before waiting for a provider: once per new work
         while True:
-            round_no += 1
             result = queue.drain(
                 conn, kinds=queue.ORDER, max_batches=options.batches, image_limit=images_left
             )
@@ -344,16 +350,26 @@ def enrich(run: Run, conn) -> None:
                 lexicon.export_jsonl(conn)  # first: it may take in edits made during the run
             build(run, conn)
             if done_now:
+                round_no += 1
+                media_due = True
                 report.line(
                     f"── round {round_no}: {report.plural(done_now, 'item')} written · Anki: {publish(run, conn)}"
                 )
             if options.once:
                 break
             if not done_now:
-                if ai.limit_reached():
-                    break  # cooling-down jobs need Claude too: nothing to wait for
                 remaining = queue.backlog(conn)
                 delay = remaining["retry_in_seconds"]
+                if ai.limit_reached() or ai.gate.retry_in() == math.inf:
+                    delay = None  # cooling-down jobs need Claude too: nothing to wait for
+                down = queue.out_of_reach(conn, images=images_left != 0)
+                if down and (delay is None or down.retry_in() <= delay):
+                    if media_due:
+                        media_so_far(run, conn)
+                        media_due = False
+                    if down.wait():
+                        raise KeyboardInterrupt
+                    continue
                 if delay is not None:
                     report.line(
                         f"{report.plural(remaining['cooling_down'], 'job')} cooling down; "
@@ -378,14 +394,48 @@ def enrich(run: Run, conn) -> None:
 # ── audio, compress ────────────────────────────────────────────────────────
 
 
-def audio(run: Run) -> None:
+def media_so_far(run: Run, conn) -> None:
+    """Audio, small copies and a sync of what is finished, before a wait for the rest.
+    What fails here is tried again, and reported, by ``audio`` and ``compress``."""
+    from .commands import media
+
+    made, before = [], run.recorded
+    if run.options.audio != 0 and run.options.on("audio"):
+        try:
+            _record(run)
+        except (FileNotFoundError, ValueError):
+            pass  # no / empty .elevenlabs key
+        if run.recorded > before:
+            made.append(report.plural(run.recorded - before, "new recording"))
+    if run.options.on("compress"):
+        copies = media.compress(workers=settings.run.compress_workers)
+        made += [f"{v['done']:,} {k} compressed" for k, v in copies.items() if v.get("done")]
+    build(run, conn)
+    synced = publish(run, conn)
+    if made or synced != "up to date":
+        report.line("── meanwhile: " + " · ".join([*made, f"Anki: {synced}"]))
+
+
+def _record(run: Run) -> dict:
+    """Make the audio still missing, within the run's limit. "generated" is the run's total."""
     from .commands import media
 
     limit = run.options.audio
+    if limit is not None:
+        limit -= run.recorded
+    made = media.generate_audio(workers=run.options.audio_workers, limit=limit)
+    run.recorded += made["generated"]
+    return {**made, "generated": run.recorded}
+
+
+def audio(run: Run) -> None:
+    limit, before = run.options.audio, run.recorded
     if limit != 0 and run.options.on("audio"):
         try:
-            made = media.generate_audio(workers=run.options.audio_workers, limit=limit)
+            made = _record(run)
             text = f"{report.plural(made['generated'], 'new recording')}"
+            if before:
+                text += f" ({before:,} of them during the wait)"
             if made["failed"]:
                 text += f" · {made['failed']} failed"
                 run.code = 1

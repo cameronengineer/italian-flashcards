@@ -276,6 +276,18 @@ class RememberedResetTests(unittest.TestCase):
         self.assertEqual(self.c.execute("SELECT count(*) FROM ai_jobs WHERE status='done'").fetchone()[0], 1)
         self.assertIsNotNone(self.note())
 
+    def test_logged_out_is_said_once_and_ends_the_runs_images(self):
+        out = io.StringIO()
+        with (
+            redirect_stdout(out),
+            patch.object(codex, "logged_in", return_value=False) as login,
+            patch.object(queue, "plan"),
+        ):
+            queue.drain(self.c, kinds=["image"])
+            queue.drain(self.c, kinds=["image"])
+        login.assert_called_once()
+        self.assertEqual(out.getvalue().count("not logged in"), 1)
+
     def test_the_run_says_once_until_when_images_wait(self):
         until = (datetime.now().astimezone() + timedelta(minutes=1)).replace(microsecond=0)
         self.c.execute(
