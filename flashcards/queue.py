@@ -1735,6 +1735,7 @@ class _Drain:
 
     def failed(self, kind, jobs, label, exc, counts) -> None:
         """Count the attempt against each failed job (called while handling ``exc``)."""
+        _gate(kind).resume()  # the provider was there: only this request went wrong
         errors = exc.failures if isinstance(exc, PartialBatchError) else {j["id"]: str(exc) for j in jobs}
         if isinstance(exc, (ValueError, AIResponseError)):
             # Claude answered, but not validly: a fresh run won't change that by itself

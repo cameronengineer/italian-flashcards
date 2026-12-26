@@ -193,6 +193,16 @@ class DrainTests(QueueCase):
         )
         self.assertEqual((self.said("available again"), self.waits), (1, []))
 
+    def test_a_bad_answer_also_ends_the_outage(self):
+        self.jobs(phrases=6)
+        self.claude.pause(AIUnavailable(OFFLINE))
+        self.now += 5 * MINUTE
+        with patch.object(ai, "_claude_code", side_effect=[{"phrases": []}] + [AIUnavailable(OFFLINE)] * 4):
+            result = queue.drain(self.c)
+        self.assertEqual(result["phrase_enrich"], {"done": 0, "failed": 1})
+        self.assertEqual((self.said("available again"), self.said("asking Claude: 4× phrases")), (1, 1))
+        self.assertEqual(self.claude.retry_in(), 5 * MINUTE)  # a new outage, counted from now
+
     def test_an_interrupt_during_an_outage_releases_everything(self):
         self.jobs(phrases=2, images=2)
         self.addCleanup(queue.STOP.clear)
@@ -290,12 +300,27 @@ class RunTests(QueueCase):
         self.assertEqual(self.claude.waited_seconds(), 45 * MINUTE)
 
     def test_the_audio_limit_is_for_the_whole_run(self):
-        self.jobs(phrases=5)
-        self.claude_offline, self.no_audio = True, 3
-        self.come_back = lambda: setattr(self, "claude_offline", False)
-        self.run_it(audio=4)
-        self.assertEqual([c for c in self.calls if c.startswith("audio")], ["audio 3", "audio 1"])
-        self.assertEqual(self.said("4 cards still without audio ([run] audio_limit = 4)"), 1)
+        for limit, made in ((4, ["audio 3", "audio 1"]), (3, ["audio 3", "audio 0"])):
+            with self.subTest(limit=limit):
+                self.c = database(self)
+                self.calls.clear()
+                self.jobs(phrases=5)
+                self.claude_offline, self.no_audio = True, 3
+                self.come_back = lambda: setattr(self, "claude_offline", False)
+                self.run_it(audio=limit)
+                self.assertEqual([c for c in self.calls if c.startswith("audio")], made)
+                self.assertEqual(self.said(f"still without audio ([run] audio_limit = {limit})"), 1)
+
+    def test_audio_does_not_wait_for_a_cooldown_that_ends_before_the_next_try(self):
+        self.jobs(phrases=1)
+        queue._enqueue(self.c, "phrase_enrich", "p9", 9, {"id": "p9", "italian": "p9"})
+        self.c.execute("UPDATE ai_jobs SET next_retry_at=datetime('now','+60 seconds') WHERE subject='p9'")
+        self.c.commit()
+        self.claude_offline, self.no_audio, self.interrupt = True, 3, True
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_it()
+        self.assertIn("audio 3", self.calls[: self.calls.index("wait")])
+        self.assertLess(self.waits[0], 5 * MINUTE)  # the cooldown
 
     def test_the_run_waits_for_codex_only_after_claudes_work_and_audio(self):
         self.jobs(phrases=5, images=2)
