@@ -256,6 +256,77 @@ _LEXEME_COLS = [
 ]
 
 
+def _source(l: lists_mod.ListDef) -> str:
+    return str(l.path.relative_to(INPUTS_DIR)) if l.path else l.id
+
+
+def renamed_lists(conn: sqlite3.Connection, defs: list[lists_mod.ListDef]) -> dict[str, str]:
+    """old id → new id of each list that is plainly the same one under another id:
+    the same kind and source file, and the same deck where several lists share those.
+
+    Ids can also be swapped or passed on (a → b, b → c). Without one clear match the
+    old list counts as removed and the new one as new.
+    """
+
+    def described(list_id, kind, source, deck):
+        return kind, "" if source == list_id else source, deck  # a list without a file
+
+    stored = {
+        r["id"]: described(r["id"], r["kind"], json.loads(r["settings"] or "{}").get("path"), r["deck"])
+        for r in conn.execute("SELECT * FROM lists")
+    }
+    given = {l.id: described(l.id, l.kind, _source(l), l.deck) for l in defs}
+    kept = {i for i in stored.keys() & given.keys() if stored[i][:2] == given[i][:2]}
+    renamed = {}
+    for parts in (2, 3):  # kind and file; then the deck too
+        olds, news = defaultdict(list), defaultdict(list)
+        for found, ids in ((stored, olds), (given, news)):
+            for list_id in found.keys() - kept:
+                ids[found[list_id][:parts]].append(list_id)
+        renamed |= {ids[0]: news[d][0] for d, ids in olds.items() if len(ids) == len(news[d]) == 1}
+    # An id that is in use before and after is only passed on when both its lists are found.
+    while unclear := [
+        old
+        for old, new in renamed.items()
+        if (old in given and old not in renamed.values()) or (new in stored and new not in renamed)
+    ]:
+        for old in unclear:
+            del renamed[old]
+    return renamed
+
+
+def _rename_lists(conn: sqlite3.Connection, renamed: dict[str, str]) -> None:
+    """Move what is kept under a list's old id to its new one, so its notes stay the
+    same notes. Anki's own copy of the key follows at the next sync (reconcile)."""
+    # What an earlier list left under a new id moves out of the way, to an id now free.
+    left, free = set(renamed.values()) - set(renamed), set(renamed) - set(renamed.values())
+    renamed = {**renamed, **dict(zip(sorted(left), sorted(free), strict=True))}
+    conn.executemany(
+        "UPDATE lexemes SET key_list=? WHERE id=?",
+        [
+            (renamed[r["key_list"]], r["id"])
+            for r in conn.execute("SELECT id, key_list FROM lexemes").fetchall()
+            if r["key_list"] in renamed
+        ],
+    )
+    for table in ("identity", "retirements", "mnemonics", "card_knowledge"):
+        for old, new in renamed.items():  # by way of "@>": two lists may be swapping ids
+            conn.execute(
+                f"UPDATE {table} SET key = substr(key, 1, instr(key, '@')) || '>' || ? WHERE key LIKE '%@' || ?",
+                (new, old),
+            )
+        conn.execute(f"UPDATE {table} SET key = replace(key, '@>', '@') WHERE key LIKE '%@>%'")
+    # The lists' own English a word was last asked with: an edited row is still noticed.
+    for r in conn.execute("SELECT id, payload FROM ai_jobs WHERE payload LIKE '%\"_glosses\"%'").fetchall():
+        payload = json.loads(r["payload"])
+        if renamed.keys() & payload["_glosses"].keys():
+            payload["_glosses"] = {renamed.get(l, l): g for l, g in payload["_glosses"].items()}
+            conn.execute(
+                "UPDATE ai_jobs SET payload=? WHERE id=?",
+                (json.dumps(payload, ensure_ascii=False, sort_keys=True), r["id"]),
+            )
+
+
 def sync(conn: sqlite3.Connection) -> dict:
     """Stage every source before atomically publishing memberships and observations."""
     if report.VERBOSE:
@@ -268,10 +339,11 @@ def sync(conn: sqlite3.Connection) -> dict:
         raise ValueError("Kaikki index missing — run `flashcards kaikki import` first.")
     staged = []
     generation = uuid4().hex
+    renamed = renamed_lists(conn, defs)
     # One raw spelling can be several roots (movie "molto" adv + det), so compare sets.
     old: dict[tuple[str, str], set[str]] = defaultdict(set)
     for r in conn.execute("SELECT list_id,raw,lexeme_id FROM list_items"):
-        old[(r["list_id"], r["raw"])].add(r["lexeme_id"])
+        old[(renamed.get(r["list_id"], r["list_id"]), r["raw"])].add(r["lexeme_id"])
     for l in defs:
         if l.extras.get("optional") and (not l.path or not l.path.exists()):
             continue
@@ -292,12 +364,15 @@ def sync(conn: sqlite3.Connection) -> dict:
     with transaction(conn):
         human = {(r[0], r[1]) for r in conn.execute("SELECT lexeme_id, field FROM overrides")}
         # Lists taken out of lists.toml (an optional list whose file is missing is not "removed").
-        removed = sorted({r[0] for r in conn.execute("SELECT id FROM lists")} - {l.id for l in defs})
+        removed = sorted(
+            {r[0] for r in conn.execute("SELECT id FROM lists")} - {l.id for l in defs} - renamed.keys()
+        )
+        if renamed:
+            _rename_lists(conn, renamed)
         conn.execute("DELETE FROM source_observations")
         conn.execute("DELETE FROM list_items")
         conn.execute("DELETE FROM lists")
         for l, items, source_hash in staged:
-            source = str(l.path.relative_to(INPUTS_DIR)) if l.path else l.id
             conn.execute(
                 "INSERT INTO lists(id,kind,title,deck,settings) VALUES(?,?,?,?,?)",
                 (
@@ -310,7 +385,7 @@ def sync(conn: sqlite3.Connection) -> dict:
                             "type": l.type,
                             "facts": l.facts,
                             "recognition_only": l.recognition_only,
-                            "path": source,
+                            "path": _source(l),
                             **l.extras,
                         }
                     ),
@@ -428,6 +503,8 @@ def sync(conn: sqlite3.Connection) -> dict:
                         reason="migrated input identity; review required",
                         author=o["author"],  # an audit fix stays the audit's
                     )
+        if renamed:
+            stats["_renamed"] = renamed
         if removed:
             stats["_removed"] = {
                 "lists": removed,

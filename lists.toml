@@ -1,6 +1,8 @@
 # What you want to learn. Each [[list]] is a source of words; a word that
 # appears in several lists has its own card in EACH list's deck (no
 # deduplication), tagged list::<id> for every list it is in.
+# You can rename an id (here and in plan.toml): while its kind and path stay the
+# same, its cards keep their review history.
 #
 # kinds:
 #   csv      italian,english CSV (words, expressions or sentences)
