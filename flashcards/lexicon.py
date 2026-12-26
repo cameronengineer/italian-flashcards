@@ -35,6 +35,7 @@ from .italian import (
     normalise_spelling,
     noun_display,
     plain,
+    plural_display,
     with_article,
 )
 from .paths import INPUTS_DIR, LEXICON_DIR
@@ -223,7 +224,9 @@ def _resolve(item: lists_mod.Item, l: lists_mod.ListDef) -> dict:
     if pos == "noun":
         rec["gender"] = rec["gender"] or item.gender
         display = noun_display(lemma, rec["gender"])
-        if display:
+        if display and entry and kaikki.plural_only(entry):
+            rec["display"] = plural_display(lemma, rec["gender"])  # le nozze
+        elif display:
             rec["display"] = display
         elif item.gender:
             rec["display"] = with_article(definite_article(lemma, item.gender), lemma)
