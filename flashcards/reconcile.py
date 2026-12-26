@@ -286,13 +286,20 @@ def owned_notes(conn, *, away: list[AnkiNote] | None = None, foreign: list[AnkiN
     identities = {
         r["key"]: r["note_id"] for r in conn.execute("SELECT key,note_id FROM identity WHERE kind='v4'")
     }
+    recorded = {note_id: key for key, note_id in identities.items()}
     result: dict[str, AnkiNote] = {}
     away = [] if away is None else away
     foreign = [] if foreign is None else foreign
     if MODEL_NAME not in invoke("modelNames"):
         return []
+    notes = _notes(V4_QUERY, "Key")
+    for n in notes:
+        # A renamed list's notes carry its old id (``…:0@<list>``) until they are updated.
+        key = recorded.get(n.note_id, "")
+        if key.partition("@")[0] == n.key.partition("@")[0]:
+            n.key = key
     # The recorded note goes before a second copy with the same key.
-    for n in sorted(_notes(V4_QUERY, "Key"), key=lambda n: identities.get(n.key) != n.note_id):
+    for n in sorted(notes, key=lambda n: identities.get(n.key) != n.note_id):
         ours = identities.get(n.key) == n.note_id or (OWNER_TAG in n.tags and n.key in desired)
         if not n.key or not ours:
             # Added by a sync that was interrupted before recording it, for a card
@@ -684,6 +691,14 @@ def _drift_guard(conn, v4_keys_in_anki: set[str]) -> str | None:
     return None
 
 
+def _record(conn, profile: str, key: str, note_id: int) -> None:
+    """Which note a key has: how the note is known again when its list is renamed."""
+    conn.execute(
+        "INSERT INTO identity(key,guid,kind,note_id,profile) VALUES(?,'','v4',?,?) ON CONFLICT(key) DO UPDATE SET note_id=excluded.note_id,profile=excluded.profile",
+        (key, note_id, profile),
+    )
+
+
 def _verify_notes(expected: dict) -> dict[int, dict[int, int]]:
     """Read back exact fields and required templates after acknowledged writes.
 
@@ -746,6 +761,10 @@ def run(conn: sqlite3.Connection, *, dry_run: bool = False, allow_retire: bool =
         (run_id, profile, json.dumps(payload)),
     )
     conn.execute("INSERT OR REPLACE INTO metadata VALUES('anki_profile',?)", (profile,))
+    # Notes a sync added but was stopped before recording.
+    recorded = {r[0] for r in conn.execute("SELECT key FROM identity WHERE note_id IS NOT NULL")}
+    for key in plan.v4.keys() - recorded:
+        _record(conn, profile, key, plan.v4[key].note_id)
     conn.commit()
     try:
         plan.model = ensure_model()
@@ -772,10 +791,7 @@ def run(conn: sqlite3.Connection, *, dry_run: bool = False, allow_retire: bool =
             for a, nid in zip(chunk, ids, strict=True):
                 key = a["fields"]["Key"]
                 if nid:
-                    conn.execute(
-                        "INSERT INTO identity(key,guid,kind,note_id,profile) VALUES(?,'','v4',?,?) ON CONFLICT(key) DO UPDATE SET note_id=excluded.note_id,profile=excluded.profile",
-                        (key, nid, profile),
-                    )
+                    _record(conn, profile, key, nid)
                     verify[nid] = a["fields"]
                     final[key], note_of[key] = a["fields"], nid
                     plan.added += 1
@@ -891,7 +907,7 @@ def _retire(conn, plan: Plan, final: dict, note_of: dict, allow: bool) -> int:
             if not current:
                 gone.append(n.note_id)
                 continue
-            if current.get("fields", {}).get("Key", {}).get("value") != n.key:
+            if current.get("fields", {}).get("Key", {}).get("value") != n.fields.get("Key", n.key):
                 raise RuntimeError("Retirement identity changed during sync")
             cs = current.get("cards", [])
             if not all(deck_owned(deck_of.get(c, "")) for c in cs):
