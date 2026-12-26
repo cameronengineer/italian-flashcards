@@ -103,8 +103,11 @@ Options, all optional:
 -1`) a run makes as many images as the plan allows. When Codex says it can't
 make more (usage limit, credits used up, logged out) the run stops asking for
 the rest of that run and carries on with everything else; the remaining images
-are made by a later run. It also stops after `[images] stop_after_failures`
-images fail in a row. Network outages are still waited out.
+are made by a later run. If ChatGPT said when its limit resets, runs before then
+try one image, in case the limit was lifted early, and make the rest only if that
+works. Images also stop after `[images] stop_after_failures` fail in a row. If
+Codex can't be reached, only images are held up: they are tried again every few
+minutes while everything else goes on.
 
 **Claude and audio** work the same way. Claude writes until it says its usage
 limit is reached (5-hour or weekly), then the run stops asking it and carries on
@@ -274,6 +277,8 @@ Each list row is resolved to a **lexeme** (lemma + part of speech) through
 the Kaikki index of English Wiktionary (`kaikki.py`): gender, plural,
 adjective forms, full conjugation tables (with irregular verbs flagged),
 auxiliary, participles, IPA, Wikimedia Commons recordings and etymology.
+When a spelling has several entries (*la radio*, *il radio*), the list's English
+chooses, then its article; a list without English never undoes that choice.
 Rules (`italian.py`) do the rest: standard spelling, articles,
 articulated prepositions, possessives, compound tenses, numbers, cognate
 detection (*-zione = -tion*). A word in several lists is **one** lexeme.
@@ -294,10 +299,13 @@ Durable jobs in study order (the film's words first):
 | cue groups (`disambiguate`) | Compare words sharing an English prompt, adding distinguishing hints. Alternatives are accepted only if correct for the specific hint. One group is a comparison of several words, not another word or another card. |
 | images | Codex draws one flat, text-free illustration per root, from its English meaning and hint; every card of that root uses it. Existing images are reused, never deleted. A new word spelled like another (*spesso* = often / thick) gets a picture of its own, and a card whose picture is being replaced keeps the old one until the new one exists. |
 
-Up to `[ai] concurrency` (4) Claude batches run at once. Claude's usage limit
-stops Claude for the rest of the run (see above). A logged-out CLI or an outage
-pauses all AI work: the run retries every 5 minutes, says so once and then
-periodically while waiting, and carries on by itself. Answers are
+Up to `[ai] concurrency` (4) Claude batches run at once. Images are drawn beside
+them, and each image slot takes the next image as soon as it is free. Claude's
+usage limit stops Claude for the rest of the run (see above). A provider that can't
+be reached (an outage, or Claude logged out) holds up only its own work: that goes
+back to the queue and is tried again every 5 minutes, while the other provider, the
+Anki syncs and the audio go on. The run waits only when nothing else is left, says so
+once and then every 30 minutes, and carries on by itself. Answers are
 schema- and ID-checked before they're applied. Valid independent members of a
 partly invalid response are saved; only invalid or missing members retry, with
 the previous validation error included as feedback. Database writes remain
@@ -517,6 +525,8 @@ fully decoded. The inventory never removes or repairs originals.
 
 Checks: `tools/check.sh` formats the code, then runs every test and the linter in Docker
 (`tools/Dockerfile`; the database, media and decks never go into the container).
+The word-lookup tests use a small cut of the dictionary,
+`tests/fixtures/wiktionary_words.json` (Wiktionary via kaikki.org, CC BY-SA 4.0).
 
 Dictionary data: [Wiktionary](https://en.wiktionary.org) via
 [kaikki.org](https://kaikki.org), CC BY-SA 4.0 (see `lexicon/README.md`).
