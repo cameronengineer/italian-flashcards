@@ -24,6 +24,7 @@ import time
 import traceback
 from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime
 
 from . import codex, kaikki, overrides, report, semantics
 from .db import transaction
@@ -1390,6 +1391,20 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     return True
 
 
+def images_wait(conn) -> str | None:
+    """'wait until 17:10 (ChatGPT's usage limit)' while the time Codex gave in an
+    earlier run is still to come, or None: ask as usual."""
+    row = conn.execute("SELECT value FROM metadata WHERE key='images_wait'").fetchone()
+    if not row:
+        return None
+    until = datetime.fromisoformat(json.loads(row[0])["until"]).astimezone()
+    now = datetime.now().astimezone()
+    if until <= now:
+        return None
+    clock = until.strftime("%H:%M" if until.date() == now.date() else "%a %d %b, %H:%M")
+    return f"wait until {clock} (ChatGPT's usage limit)"
+
+
 def drain(conn, *, kinds=None, max_batches=None, image_limit=None):
     """Run Claude's batches in waves, with images beside them; serialize every database write.
 
@@ -1515,9 +1530,15 @@ class _Drain:
             report.detail("  Images skipped ([run] image_limit = 0; pass --images N to make some).")
         elif "image" in kinds and codex.stopped():
             kinds.remove("image")  # already said when it happened
+        elif "image" in kinds and (until := images_wait(self.conn)):
+            kinds.remove("image")
+            report.detail(f"  Images {until}.")  # a run says it before its first round
         elif "image" in kinds and not codex.logged_in():
             kinds.remove("image")
             report.line("images skipped: Codex is not logged in (run `codex login` once)")
+        if "image" in kinds:  # Codex is asked again: any earlier reset time is over
+            with transaction(self.conn):
+                self.conn.execute("DELETE FROM metadata WHERE key='images_wait'")
         return kinds
 
     def stop_images(self) -> None:
@@ -1624,6 +1645,7 @@ class _Drain:
             self.release(jobs)
             if "image" in self.available:
                 self.stop_images()
+                self.remember_reset(str(exc))
                 report.line(f"images     ■ stopped: {exc} — the rest are made by a later run")
                 report.event("images_stopped", reason=str(exc))
         except LimitReached as exc:
@@ -1643,6 +1665,16 @@ class _Drain:
             self.failed(kind, jobs, label, exc, counts)
         else:
             self.succeeded(kind, jobs, label, done, seconds, waited, counts)
+
+    def remember_reset(self, reason) -> None:
+        """Keep the time Codex gave: until then later runs don't ask it (``images_wait``)."""
+        until = codex.reset_time(reason)
+        if until:
+            with self.lock, transaction(self.conn):
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO metadata VALUES('images_wait',?)",
+                    (json.dumps({"until": until.isoformat(), "reason": reason}, ensure_ascii=False),),
+                )
 
     def release(self, jobs) -> None:
         with self.lock, transaction(self.conn):

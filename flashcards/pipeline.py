@@ -314,6 +314,8 @@ def enrich(run: Run, conn) -> None:
         report.item("cue groups", "compare words sharing an English prompt; batched after word writing")
     if options.images == 0:
         report.item("images", "off ([run] image_limit = 0)")
+    elif until := queue.images_wait(conn):
+        report.item("images", until)
     elif options.images is None:
         report.item("images", "as many as Codex allows (stops when its usage limit is reached)")
     elif options.images:
@@ -498,6 +500,7 @@ def conclude(run: Run, conn) -> dict:
         "films": movie.headlines(conn),
         "images_pending": queue.pending_counts(conn).get("image", 0),
         "images_stopped": run.summary["images_stopped"],
+        "images_wait": queue.images_wait(conn),
     }
 
 
@@ -573,6 +576,8 @@ def print_summary(run: Run, facts: dict) -> None:
             state = "off ([run] image_limit = 0)"
         elif facts["images_stopped"]:
             state = f"stopped: {facts['images_stopped']}"
+        elif facts["images_pending"] and facts["images_wait"]:
+            state = facts["images_wait"]
         else:
             state = "pending" if facts["images_pending"] else "all made"
         report.item(
