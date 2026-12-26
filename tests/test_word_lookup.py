@@ -105,15 +105,15 @@ class ChoiceTests(DictionaryTests):
 
     def test_the_lists_part_of_speech_is_never_swapped_for_another(self):
         # The dictionary has these spellings, but not as what the list says they are.
-        for row, pos in (
-            ("tanto,tanto/a/i/e,aggettivo,much", "adj"),
-            ("però,però,avverbio,but", "adv"),
-            ("andiamo,andiamo,interiezione,let's go", "intj"),
+        for row, pos, ipa in (
+            ("tanto,tanto/a/i/e,aggettivo,much", "adj", "/ˈtan.to/"),  # said as the others are
+            ("ancora,ancora,congiunzione,still", "conj", None),  # but which of the two?
+            ("andiamo,andiamo,interiezione,let's go", "intj", None),
         ):
             with self.subTest(row=row):
                 found = self.look_up(row, "cils")
                 self.assertEqual((found["lemma"], found["pos"]), (row.split(",")[0], pos))
-                self.assertEqual((found["in_kaikki"], found["ipa"]), (0, None))
+                self.assertEqual((found["in_kaikki"], found["ipa"]), (0, ipa))
 
     def test_the_letter_di_is_not_the_preposition(self):
         letters = replace(self.source("csv", "di,D"), pos="letter")
@@ -187,6 +187,21 @@ class FormTests(DictionaryTests):
                 "andiamo,we go": ("andare", "verb"),
             },
         )
+
+    def test_a_word_of_its_own_is_never_taught_as_a_form_of_another(self):
+        self.check(
+            ("lemma", "pos", "ipa"),
+            {
+                "ti,ti,pronome,you": ("ti", "pron", "/ˈti/"),  # not tu
+                "gli,gli,art. - pron.,the": ("gli", "article", "/ʎi/"),  # not la
+                "tale,tale/i,aggettivo,such": ("tale", "adj", "/ˈta.le/"),  # not talo: such is a det there
+            },
+            kind="cils",
+        )
+        self.assertEqual(self.look_up("tale;4,6;ADJ;tale", "subtlex")["lemma"], "tale")
+        # A verb form is one, even with an entry as something else.
+        verb = lists.Item(raw="riso", lemma="riso", pos="verb", english="")
+        self.assertFalse(lexicon._own_word(verb))
 
     def test_a_form_is_known_from_its_words_table_or_from_an_entry_of_its_own(self):
         found = [(lemma, pos) for lemma, pos, _tags in kaikki.lemmas_for("tante")]
