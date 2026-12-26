@@ -2,14 +2,15 @@
 
 ``codex exec`` runs non-interactively in a scratch directory with its
 built-in image generation; we ask it to save one PNG there, then copy it
-into ``media/images/<md5(image_key)>.png``. Plan limits and outages pause
-image work (the same wait-and-retry gate as Claude); text AI is unaffected.
-Existing images are never overwritten or deleted.
+into ``media/images/<md5(image_key)>.png``. Text AI is unaffected by its
+limits and outages. Existing images are never overwritten or deleted.
 
 A run makes as many images as the plan allows. When Codex says it can't make
 more (usage limit, credits used up, logged out), image work stops for the rest
 of the run (:func:`stopped`) instead of waiting; the remaining images are made
-by a later run. Network and server errors are still waited out.
+by a later run, once the time Codex gave (:func:`reset_time`) has passed.
+After a network or server error the queue does other work and tries again every
+few minutes, as it does for Claude (:class:`flashcards.ai.Gate`).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import tempfile
 import time
 import json
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
@@ -67,8 +69,37 @@ def _stop_reason(text: str) -> str | None:
     """The line of Codex's output that says it can't make more images, or None."""
     for line in reversed(text.splitlines()):
         if _STOP.search(line):
-            return " ".join(line.split())[:200]
+            return " ".join(line.split())[:300]
     return None
+
+
+#: "try again at 5:10 PM" (today) or "try again at Dec 25th, 2026 3:10 AM" (another
+#: day), in this Mac's time; or how long to wait: "try again in 4 days 2 hours".
+_RESETS_AT = re.compile(
+    r"try again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}:\d{2} [ap]m)\b", re.IGNORECASE
+)
+_RESETS_IN = re.compile(r"try again in ((?:\d{1,3} (?:day|hour|minute)s?\b[, ]*)+)", re.IGNORECASE)
+#: ChatGPT's longest limit is weekly: a time further away was misread.
+_LONGEST_WAIT = timedelta(days=7)
+
+
+def reset_time(message: str) -> datetime | None:
+    """When a usage-limit message says to try again, or None: no time in it, one that
+    has passed already, or one that can't be right."""
+    now = datetime.now()
+    if at := _RESETS_AT.search(message):
+        month, day, year, clock = at.groups()
+        date = f"{month} {day} {year}" if month else f"{now:%b %d %Y}"
+        try:
+            until = datetime.strptime(f"{date} {clock}", "%b %d %Y %I:%M %p")
+        except ValueError:
+            return None
+    elif span := _RESETS_IN.search(message):
+        parts = re.findall(r"(\d+) (day|hour|minute)", span[1].lower())
+        until = now + timedelta(**{unit + "s": int(n) for n, unit in parts})
+    else:
+        return None
+    return until.astimezone() if now < until <= now + _LONGEST_WAIT else None
 
 
 STYLE = (
@@ -214,4 +245,13 @@ def generate(
     return dest
 
 
-__all__ = ["generate", "logged_in", "image_prompt", "stopped", "stop", "ImagesStopped", "AIUnavailable"]
+__all__ = [
+    "generate",
+    "logged_in",
+    "image_prompt",
+    "stopped",
+    "stop",
+    "reset_time",
+    "ImagesStopped",
+    "AIUnavailable",
+]

@@ -5,8 +5,9 @@ for new roots, English prompts for verb forms, disambiguation hints for
 prompts several words share, and images — and records it in ``ai_jobs``
 in **study order** (deadline lists first). ``drain(conn)`` works through
 the queue in batches: Claude (``claude -p``) for text, Codex for images.
-Both wait out plan limits and resume by themselves; the queue survives
-interruptions, so ``flashcards work`` simply carries on next time.
+When one of them can't be reached, its jobs go back to the queue and are tried
+again later while the other carries on; the queue survives interruptions, so
+``flashcards work`` simply carries on next time.
 
 Builds never wait for the queue: cards are made from whatever is ready.
 """
@@ -14,6 +15,7 @@ Builds never wait for the queue: cards are made from whatever is ready.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from dataclasses import dataclass, field
 import threading
@@ -23,14 +25,15 @@ import tempfile
 import time
 import traceback
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime
 
 from . import codex, kaikki, overrides, report, semantics
 from .db import transaction
 from .runtime import writer_lock
 from .validation import validate
 from .assets import record
-from .ai import AI, AIUnavailable, AIResponseError, LimitReached, gate, limit_reached
+from .ai import AI, AIUnavailable, AIResponseError, Gate, LimitReached, gate, limit_reached
 from .pool import STOP
 from .settings import settings
 from .facts import normalise as fact_key, row_key as fact_row_key
@@ -165,8 +168,10 @@ def _upgrade_fingerprints(conn, version: str | None) -> None:
 
 
 def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
-    fingerprint = _fingerprint(kind, payload)
     previous = conn.execute("SELECT * FROM ai_jobs WHERE kind=? AND subject=?", (kind, subject)).fetchone()
+    if previous and previous["status"] == "running":
+        return False  # its worker's until it is finished; the next plan compares its input
+    fingerprint = _fingerprint(kind, payload)
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     if previous is None:
         conn.execute(
@@ -1346,6 +1351,26 @@ def backlog(conn) -> dict:
     }
 
 
+def _gate(kind: str) -> Gate:
+    """The gate of the provider that does this kind of job."""
+    return codex.gate if kind == "image" else gate
+
+
+def out_of_reach(conn, *, images: bool) -> Gate | None:
+    """The provider worth waiting for: it can't be reached and its jobs could run
+    now. The one tried again first, or None. ``images``: this run may still make some."""
+    waiting = {
+        _gate(kind)
+        for (kind,) in conn.execute(
+            "SELECT DISTINCT kind FROM ai_jobs WHERE status='pending' "
+            "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now'))"
+        )
+        if (images and not codex.stopped() if kind == "image" else not limit_reached())
+    }
+    down = [g for g in waiting if g.retry_in() not in (None, math.inf)]
+    return min(down, key=Gate.retry_in, default=None)
+
+
 def _describe(conn, jobs) -> str:
     """'casa, cane, gatto +12' for a progress line."""
     names = []
@@ -1388,11 +1413,26 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     return True
 
 
+def images_wait(conn) -> str | None:
+    """'wait until 17:10 (ChatGPT's usage limit)' while the time Codex gave in an
+    earlier run is still to come, or None: ask as usual."""
+    row = conn.execute("SELECT value FROM metadata WHERE key='images_wait'").fetchone()
+    if not row:
+        return None
+    until = datetime.fromisoformat(json.loads(row[0])["until"]).astimezone()
+    now = datetime.now().astimezone()
+    if until <= now:
+        return None
+    clock = until.strftime("%H:%M" if until.date() == now.date() else "%a %d %b, %H:%M")
+    return f"wait until {clock} (ChatGPT's usage limit)"
+
+
 def drain(conn, *, kinds=None, max_batches=None, image_limit=None):
-    """Run bounded waves of provider calls; serialize every database write.
+    """Run Claude's batches in waves, with images beside them; serialize every database write.
 
     Plan between waves so newly ready dependencies can run in study order.
     ``max_batches`` counts calls, not waves. Images keep their per-run cap.
+    Never waits for a provider that can't be reached: returns when only its work is left.
     Returns kind → {"done", "failed"}.
     """
     if report.VERBOSE:
@@ -1402,10 +1442,20 @@ def drain(conn, *, kinds=None, max_batches=None, image_limit=None):
     return _Drain(conn, list(kinds or ORDER), max_batches, image_limit).run()
 
 
+#: Jobs that can start now; an image waits while another job draws the same file.
+_READY = (
+    "status='pending' AND (next_retry_at IS NULL OR next_retry_at<=datetime('now')) "
+    "AND (kind!='image' OR coalesce(json_extract(payload,'$.image_key'),'') NOT IN "
+    "(SELECT coalesce(json_extract(payload,'$.image_key'),'') FROM ai_jobs "
+    "WHERE kind='image' AND status='running'))"
+)
+
+
 class _Drain:
-    """One ``drain``: claim a wave of jobs in study order, run it on worker
-    threads, record each outcome, plan again, repeat. Workers share one SQLite
-    connection; every database write holds ``lock``."""
+    """One ``drain``: claim jobs in study order, run them on worker threads, record
+    each outcome, repeat. Claude works in waves, with a plan between them; an image
+    slot takes the next image as soon as it is free. Workers share one SQLite
+    connection: whoever uses it while they run holds ``lock``."""
 
     def __init__(self, conn, kinds, max_batches, image_limit):
         self.conn = conn
@@ -1414,6 +1464,7 @@ class _Drain:
         self.image_limit = image_limit  # None = no limit
         self.summary: dict[str, dict[str, int]] = {}
         self.available: list[str] = []  # kinds still worth claiming in this drain
+        self.finished: set[str] = set()  # kinds with an outcome since the last plan
         self.batch_no = 0
         self.images_started = 0
         self.images_failed_in_a_row = 0
@@ -1439,14 +1490,18 @@ class _Drain:
             conn.commit()
             self.plan("Planning", f" · up to {self.workers} concurrent batches")
             self.available = self.startable_kinds()
+            pool = ThreadPoolExecutor(max_workers=self.workers + self.image_slots)
+            gate.waits = codex.gate.waits = False
             try:
-                while self.available and self.room():
-                    wave = self.claim_wave()
-                    if not wave:
-                        break
-                    self.run_wave(wave)
-                    self.plan("Queue checkpoint · planning")
+                self.work_through(pool)
+            except BaseException:
+                STOP.set()
+                raise
             finally:
+                # Join before releasing ownership; interrupted subprocesses use
+                # STOP to terminate their process groups. No late DB publisher.
+                pool.shutdown(wait=True, cancel_futures=True)
+                gate.waits = codex.gate.waits = True
                 # Preserve completed transactions; only unfinished claims are released.
                 conn.rollback()
                 with transaction(conn):
@@ -1461,10 +1516,33 @@ class _Drain:
             )
         return self.summary
 
+    def work_through(self, pool) -> None:
+        running = {}  # future → (kind, jobs, number, label)
+        while True:
+            writing = any(kind != "image" for kind, *_ in running.values())
+            if self.finished - {"image"} and not writing and self.available and self.room():
+                self.plan("Queue checkpoint · planning")
+            for item in self.claim(list(running.values())):
+                running[pool.submit(self.work, *item)] = item
+            if not running:
+                break
+            # Wake up when a provider that can't be reached is due for its next try.
+            retries = [r for r in (gate.retry_in(), codex.gate.retry_in()) if r and r < math.inf]
+            for future in wait(running, min(retries, default=None), FIRST_COMPLETED).done:
+                self.record(future, *running.pop(future))
+        if self.finished:
+            self.plan("Queue checkpoint · planning")
+
     def plan(self, label: str, note: str = "") -> None:
         """Repair inputs and cancel premature/obsolete jobs before claiming."""
         started = time.monotonic()
-        plan(self.conn)
+        with self.lock:  # images may be running
+            try:
+                plan(self.conn)
+            except BaseException:
+                self.conn.rollback()  # a worker must not commit half a plan
+                raise
+        self.finished.clear()
         report.detail(f"  {label}: {time.monotonic() - started:.1f}s{note}")
 
     def room(self) -> bool:
@@ -1479,9 +1557,16 @@ class _Drain:
             report.detail("  Images skipped ([run] image_limit = 0; pass --images N to make some).")
         elif "image" in kinds and codex.stopped():
             kinds.remove("image")  # already said when it happened
+        elif "image" in kinds and (until := images_wait(self.conn)):
+            kinds.remove("image")
+            report.detail(f"  Images {until}.")  # a run says it before its first round
         elif "image" in kinds and not codex.logged_in():
             kinds.remove("image")
-            report.line("images skipped: Codex is not logged in (run `codex login` once)")
+            codex.stop("Codex is not logged in (run `codex login` once)")
+            report.line(f"images skipped: {codex.stopped()}")
+        if "image" in kinds:  # Codex is asked again: any earlier reset time is over
+            with transaction(self.conn):
+                self.conn.execute("DELETE FROM metadata WHERE key='images_wait'")
         return kinds
 
     def stop_images(self) -> None:
@@ -1489,96 +1574,76 @@ class _Drain:
 
     # ── claiming ──────────────────────────────────────────────────────────
 
-    def claim_wave(self) -> list[tuple]:
-        """Up to ``workers`` Claude batches and ``image_slots`` images, in study
-        order, marked as running by this drain: [(kind, jobs, number, label)]."""
+    def claim(self, running) -> list[tuple]:
+        """Jobs for the free slots, in study order, marked as running by this drain:
+        [(kind, jobs, number, label)]. Claude's slots are free once its whole wave is
+        finished, an image's as soon as it is made."""
         conn = self.conn
-        wave = []
-        wave_kinds = list(self.available)
-        texts, image_keys = 0, set()  # Claude slots used; images in this wave
-        while wave_kinds and self.room():
-            if texts >= self.workers:
-                wave_kinds = [k for k in wave_kinds if k == "image"]
-            if "image" in wave_kinds and len(image_keys) >= self.image_slots:
-                wave_kinds.remove("image")
-            if not wave_kinds:
-                break
-            marks = ",".join("?" for _ in wave_kinds)
-            first = conn.execute(
-                f"SELECT * FROM ai_jobs WHERE status='pending' AND kind IN ({marks}) "
-                "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now')) "
-                "ORDER BY CASE kind WHEN 'disambiguate' THEN 1 ELSE 0 END, priority, CASE kind WHEN 'lexeme_enrich' THEN 0 "
-                "WHEN 'phrase_enrich' THEN 0 WHEN 'image' THEN 2 ELSE 1 END,id LIMIT 1",
-                wave_kinds,
-            ).fetchone()
-            if not first:
-                break
-            kind = first["kind"]
-            band_end = (first["priority"] // 100_000 + 1) * 100_000
-            if kind == "disambiguate":
-                band_end = 1 << 60  # compare ready words together after enrichment
-            with transaction(conn):
-                # Isolate a previously failed text job on its next attempt;
-                # one bad member must not keep poisoning the same whole batch.
-                size = 1 if first["attempts"] else settings.ai.batch_sizes.get(kind, BATCH[kind])
-                # Images made together must not share a destination file.
-                other_keys = sorted(image_keys) if kind == "image" else []
-                jobs = conn.execute(
-                    "SELECT * FROM ai_jobs WHERE status='pending' AND kind=? AND priority<? "
-                    "AND (attempts>0)=? "
-                    "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now')) "
-                    + (
-                        "AND coalesce(json_extract(payload,'$.image_key'),'') NOT IN "
-                        f"({','.join('?' for _ in other_keys)}) "
-                        if other_keys
-                        else ""
+        drawing = sum(kind == "image" for kind, *_ in running)
+        texts = gate.slots(self.workers) if drawing == len(running) else 0
+        images = codex.gate.slots(self.image_slots) - drawing
+        if self.image_limit is not None:
+            images = min(images, self.image_limit - self.images_started)
+        if self.images_failed_in_a_row:  # no more at once than may still fail before images stop
+            images = min(images, settings.images.stop_after_failures - self.images_failed_in_a_row - drawing)
+        claimed = []
+        with self.lock:
+            while self.room():
+                kinds = [k for k in self.available if (images if k == "image" else texts) > 0]
+                marks = ",".join("?" for _ in kinds)
+                first = conn.execute(
+                    f"SELECT * FROM ai_jobs WHERE {_READY} AND kind IN ({marks}) "
+                    "ORDER BY CASE kind WHEN 'disambiguate' THEN 1 ELSE 0 END, priority, CASE kind WHEN 'lexeme_enrich' THEN 0 "
+                    "WHEN 'phrase_enrich' THEN 0 WHEN 'image' THEN 2 ELSE 1 END,id LIMIT 1",
+                    kinds,
+                ).fetchone()
+                if not first:
+                    break
+                kind = first["kind"]
+                if kind == "image" and image_exists(json.loads(first["payload"] or "{}").get("image_key")):
+                    # Made a moment ago for another word with the same picture.
+                    with transaction(conn):
+                        conn.execute(
+                            "UPDATE ai_jobs SET status='cancelled',error='no longer needed' WHERE id=?",
+                            (first["id"],),
+                        )
+                    continue
+                band_end = (first["priority"] // 100_000 + 1) * 100_000
+                if kind == "disambiguate":
+                    band_end = 1 << 60  # compare ready words together after enrichment
+                with transaction(conn):
+                    # Isolate a previously failed text job on its next attempt;
+                    # one bad member must not keep poisoning the same whole batch.
+                    size = 1 if first["attempts"] else settings.ai.batch_sizes.get(kind, BATCH[kind])
+                    jobs = conn.execute(
+                        f"SELECT * FROM ai_jobs WHERE {_READY} AND kind=? AND priority<? "
+                        "AND (attempts>0)=? ORDER BY priority,id LIMIT ?",
+                        (kind, band_end, bool(first["attempts"]), size),
+                    ).fetchall()
+                    conn.executemany(
+                        "UPDATE ai_jobs SET status='running',owner=?,started_at=CURRENT_TIMESTAMP WHERE id=?",
+                        [(self.owner, j["id"]) for j in jobs],
                     )
-                    + "ORDER BY priority,id LIMIT ?",
-                    (kind, band_end, bool(first["attempts"]), *other_keys, size),
-                ).fetchall()
-                conn.executemany(
-                    "UPDATE ai_jobs SET status='running',owner=?,started_at=CURRENT_TIMESTAMP WHERE id=?",
-                    [(self.owner, j["id"]) for j in jobs],
-                )
-            if not jobs:
-                wave_kinds.remove(kind)
-                continue
-            self.batch_no += 1
-            wave.append((kind, jobs, self.batch_no, _label(conn, kind, jobs)))
-            if kind == "image":
-                self.images_started += 1
-                image_keys.add(json.loads(jobs[0]["payload"] or "{}").get("image_key") or "")
-                if self.image_limit is not None and self.images_started >= self.image_limit:
-                    self.available.remove("image")
-                    wave_kinds.remove("image")
-            else:
-                texts += 1
-        return wave
+                self.batch_no += 1
+                claimed.append((kind, jobs, self.batch_no, _label(conn, kind, jobs)))
+                if kind == "image":
+                    self.images_started += 1
+                    images -= 1
+                else:
+                    texts -= 1
+        # Each Claude wave is announced, and the first images: not every refilled image
+        # slot, nor a try to see if an outage is over.
+        news = [item for item in claimed if _gate(item[0]).retry_in() is None]
+        if news and (self.batch_no == len(claimed) or any(kind != "image" for kind, *_ in news)):
+            report.line("asking " + " · ".join(_wave_text(news)) + " …")
+        return claimed
 
     # ── running ───────────────────────────────────────────────────────────
 
-    def run_wave(self, wave) -> None:
-        report.line("asking " + " · ".join(_wave_text(wave)) + " …")
-        # Planning is finished before threads start. Input updates, cache
-        # writes, result transactions and failure accounting share one lock.
-        pool = ThreadPoolExecutor(max_workers=self.workers + self.image_slots)
-        try:
-            futures = {pool.submit(self.work, *item): item for item in wave}
-            for future in as_completed(futures):
-                self.record(future, *futures[future])
-        except BaseException:
-            STOP.set()
-            raise
-        finally:
-            # Join before releasing ownership; interrupted subprocesses use
-            # STOP to terminate their process groups. No late DB publisher.
-            pool.shutdown(wait=True, cancel_futures=True)
-
     def work(self, kind, jobs, number, label):
-        """One batch, on a worker thread: (items done, seconds, seconds waiting for the provider)."""
+        """One batch, on a worker thread: (items done, seconds)."""
         conn, lock = self.conn, self.lock
         started = time.monotonic()
-        waited = gate.waited_seconds()
         if STOP.is_set():
             raise KeyboardInterrupt
         if kind == "lexeme_enrich":
@@ -1596,19 +1661,20 @@ class _Drain:
             done = 1
         else:
             done = _run_text_batch(self.client, kind, jobs, conn, lock)
-        return done, time.monotonic() - started, gate.waited_seconds() - waited
+        return done, time.monotonic() - started
 
     # ── outcomes ──────────────────────────────────────────────────────────
 
     def record(self, future, kind, jobs, number, label) -> None:
         counts = self.summary.setdefault(kind, {"done": 0, "failed": 0})
         try:
-            done, seconds, waited = future.result()
+            done, seconds = future.result()
         except codex.ImagesStopped as exc:
             # Not the job's fault: it goes back to the queue untouched.
             self.release(jobs)
             if "image" in self.available:
                 self.stop_images()
+                self.remember_reset(str(exc))
                 report.line(f"images     ■ stopped: {exc} — the rest are made by a later run")
                 report.event("images_stopped", reason=str(exc))
         except LimitReached as exc:
@@ -1619,15 +1685,23 @@ class _Drain:
                 report.event("claude_stopped", reason=str(exc))
         except AIUnavailable as exc:
             self.release(jobs)
-            report.line(f"{KIND_NAME[kind]:<8}… put back for later — {exc}")
+            _gate(kind).pause(exc)
             if kind == "image":
-                self.stop_images()
-            else:
-                self.available = [k for k in self.available if k == "image"]
+                self.images_started -= 1
         except Exception as exc:
             self.failed(kind, jobs, label, exc, counts)
         else:
-            self.succeeded(kind, jobs, label, done, seconds, waited, counts)
+            self.succeeded(kind, jobs, label, done, seconds, counts)
+
+    def remember_reset(self, reason) -> None:
+        """Keep the time Codex gave: until then later runs don't ask it (``images_wait``)."""
+        until = codex.reset_time(reason)
+        if until:
+            with self.lock, transaction(self.conn):
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO metadata VALUES('images_wait',?)",
+                    (json.dumps({"until": until.isoformat(), "reason": reason}, ensure_ascii=False),),
+                )
 
     def release(self, jobs) -> None:
         with self.lock, transaction(self.conn):
@@ -1636,8 +1710,10 @@ class _Drain:
                 [(j["id"], self.owner) for j in jobs],
             )
 
-    def succeeded(self, kind, jobs, label, done, seconds, waited, counts) -> None:
+    def succeeded(self, kind, jobs, label, done, seconds, counts) -> None:
+        _gate(kind).resume()
         counts["done"] += done
+        self.finished.add(kind)
         if kind == "image":
             self.images_failed_in_a_row = 0
         with self.lock:  # workers share this connection
@@ -1647,9 +1723,7 @@ class _Drain:
             ).fetchone()[0]
         report.line(
             f"{KIND_NAME[kind]:<11}✓ {done:<4}{label[:34]:<34} "
-            f"{report.duration(max(0, seconds - waited)):>6}"
-            + (f" + {report.duration(waited)} provider wait" if waited >= 1 else "")
-            + f" · {count_label(kind, left)} left"
+            f"{report.duration(seconds):>6} · {count_label(kind, left)} left"
         )
         report.event(
             "batch_done",
@@ -1657,11 +1731,11 @@ class _Drain:
             jobs=[j["id"] for j in jobs],
             done=done,
             seconds=round(seconds, 3),
-            provider_wait_seconds=round(waited, 3),
         )
 
     def failed(self, kind, jobs, label, exc, counts) -> None:
         """Count the attempt against each failed job (called while handling ``exc``)."""
+        _gate(kind).resume()  # the provider was there: only this request went wrong
         errors = exc.failures if isinstance(exc, PartialBatchError) else {j["id"]: str(exc) for j in jobs}
         if isinstance(exc, (ValueError, AIResponseError)):
             # Claude answered, but not validly: a fresh run won't change that by itself
@@ -1686,6 +1760,7 @@ class _Drain:
             traceback=traceback.format_exc(),
             saved=getattr(exc, "done", 0),
         )
+        self.finished.add(kind)
         nfailed = len(errors)
         counts["failed"] += nfailed
         counts["done"] += getattr(exc, "done", 0)
