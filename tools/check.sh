@@ -1,6 +1,7 @@
 #!/bin/bash
 # Format the code, then run every test and the linter in Docker, at the same time.
 # Only the code goes into the container: never the database, the media or the decks.
+# The code and the tests' files are kept in memory, so a full Docker disk can't fail them.
 set -eu
 cd "$(dirname "$0")/.."
 image=flashcards-checks
@@ -18,7 +19,10 @@ git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' 
 done >"$work/files"
 COPYFILE_DISABLE=1 tar --no-xattrs --null -T "$work/files" -cf "$work/code.tar"
 
-run() { $docker run --rm -v "$work/code.tar:/code.tar:ro" "$image" sh -c "tar -xf /code.tar && $1"; }
+run() {
+    $docker run --rm --tmpfs /app:exec,size=256m --tmpfs /tmp:exec,size=1g \
+        -v "$work/code.tar:/code.tar:ro" "$image" sh -c "tar -xf /code.tar && $1"
+}
 run "python -m unittest discover -s tests -t ." >"$work/tests" 2>&1 &
 tests=$!
 run "ruff check . && ruff format --check flashcards tests" >"$work/lint" 2>&1 &
