@@ -29,7 +29,15 @@ from . import kaikki, lists as lists_mod, overrides, report
 from .db import transaction
 from .runtime import atomic_text, atomic_json
 from .facts import normalise as fact_key
-from .italian import cognate, definite_article, normalise_spelling, noun_display, plain, with_article
+from .italian import (
+    cognate,
+    definite_article,
+    normalise_spelling,
+    noun_display,
+    plain,
+    plural_display,
+    with_article,
+)
 from .paths import INPUTS_DIR, LEXICON_DIR
 from .util import md5_hex, print_banner
 
@@ -162,7 +170,8 @@ def _pick_entry(item: lists_mod.Item) -> dict | None:
 
     def score(entry):
         words = set(re.findall(r"[a-z]+", " ".join(kaikki.glosses(entry)).lower()))
-        return len(evidence & words)
+        # The list's article decides between equals: il capitale, la capitale = capital.
+        return len(evidence & words), bool(item.gender) and kaikki.gender(entry) in (item.gender, "both")
 
     return max(found, key=score)
 
@@ -216,7 +225,9 @@ def _resolve(item: lists_mod.Item, l: lists_mod.ListDef) -> dict:
     if pos == "noun":
         rec["gender"] = rec["gender"] or item.gender
         display = noun_display(lemma, rec["gender"])
-        if display:
+        if display and entry and kaikki.plural_only(entry):
+            rec["display"] = plural_display(lemma, rec["gender"])  # le nozze
+        elif display:
             rec["display"] = display
         elif item.gender:
             rec["display"] = with_article(definite_article(lemma, item.gender), lemma)
@@ -361,6 +372,8 @@ def sync(conn: sqlite3.Connection) -> dict:
         )
         staged.append((l, [(it, _resolve(it, l)) for it in items if it.lemma], source_hash))
     stats, repairs = {}, []
+    # Words whose dictionary entry was chosen by a list's English.
+    by_english = set()
     with transaction(conn):
         human = {(r[0], r[1]) for r in conn.execute("SELECT lexeme_id, field FROM overrides")}
         # Lists taken out of lists.toml (an optional list whose file is missing is not "removed").
@@ -403,10 +416,14 @@ def sync(conn: sqlite3.Connection) -> dict:
                     )
                 else:
                     prov = json.loads(previous["provenance"] or "{}")
+                    # A list without English can't tell la radio from il radio (radius), so it
+                    # changes nothing the right entry has; that one may lack only the IPA.
+                    guess = lid in by_english and not item.english
                     cols = [
                         c
                         for c in _LEXEME_COLS[3:]
                         if c != "provenance"
+                        and (not guess or c in ("freq_rank", "zipf") or c == "ipa" and not previous[c])
                         and prov.get(c) != "human"
                         and (lid, "forms" if c == "forms_json" else c) not in human
                     ]
@@ -420,6 +437,8 @@ def sync(conn: sqlite3.Connection) -> dict:
                         "UPDATE lexemes SET provenance=? WHERE id=?",
                         (json.dumps(merged, sort_keys=True), lid),
                     )
+                if item.english:
+                    by_english.add(lid)
                 conn.execute(
                     "INSERT INTO source_observations VALUES(?,?,?,?,?,?,?)",
                     (
