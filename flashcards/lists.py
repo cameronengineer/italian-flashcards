@@ -350,8 +350,9 @@ def article_gender(article: str | None) -> str | None:
 
 def _first_variant(text: str) -> str:
     """'bello/a/i/e' → 'bello'; 'lo studente/la studentessa' → 'lo studente';
-    'uno (1)' → 'uno'."""
+    'il/la collega' → 'il collega'; 'uno (1)' → 'uno'."""
     text = re.sub(r"\s*\([^)]*\)", "", text.split(" / ")[0])
+    text = re.sub(r"([ ']\w+)/(?:il|lo|la|gli|le|uno?|una) \S+", r"\1", text)
     return re.sub(r"/[^\s/]*", "", text).strip()
 
 
@@ -410,10 +411,10 @@ def _read_csv(l: ListDef) -> list[Item]:
                 Item(raw, lemma, "letter", english, display=raw, context={"variants": raw.split(" / ")})
             )
             continue
-        if is_phrase(raw) and not l.pos:
+        variant = _first_variant(raw)
+        if is_phrase(variant) and not l.pos:
             out.append(Item(raw=raw, lemma=raw, pos="phrase", english=english, display=raw))
             continue
-        variant = _first_variant(raw)
         article, word = split_article(variant) if not l.pos or l.pos == "noun" else (None, variant)
         bare = word.strip("!¡?¿.,;: ")
         out.append(
