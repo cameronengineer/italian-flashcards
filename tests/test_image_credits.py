@@ -206,6 +206,7 @@ class RememberedResetTests(unittest.TestCase):
     def setUp(self):
         codex._stopped.clear()
         self.addCleanup(codex._stopped.clear)
+        self.addCleanup(setattr, codex, "logged_out", False)
         self.c = database(self)
         for i in range(4):
             lexeme(self.c, lid=f"x{i}", lemma=f"casa{i}")
@@ -239,16 +240,55 @@ class RememberedResetTests(unittest.TestCase):
 
         return run_image
 
-    def test_codex_is_asked_again_only_after_the_time_it_gave(self):
+    def jobs(self):
+        return [tuple(r) for r in self.c.execute("SELECT status, attempts FROM ai_jobs ORDER BY subject")]
+
+    def test_before_the_time_codex_gave_each_run_tries_only_one_image(self):
         self.drain((2026, 12, 24, 22, 31), self.limit("Dec 25th, 2026 3:10 AM"))
         self.assertIn("usage limit", self.note()["reason"])
-        self.assertEqual(self.drain((2026, 12, 24, 23, 50)), 0)
-        self.assertEqual(self.wait, "wait until Fri 25 Dec, 03:10 (ChatGPT's usage limit)")
-        self.assertEqual(self.drain((2026, 12, 25, 3, 9)), 0)
-        self.assertEqual(self.wait, "wait until 03:10 (ChatGPT's usage limit)")
+        for now, wait in (
+            ((2026, 12, 24, 23, 50), "wait until Fri 25 Dec, 03:10 (ChatGPT's usage limit)"),
+            ((2026, 12, 25, 3, 9), "wait until 03:10 (ChatGPT's usage limit)"),
+        ):
+            # Refused without a time: the one it gave before still counts.
+            self.assertEqual(self.drain(now, self.limit("a later time")), 1)
+            self.assertEqual(self.wait, wait)
+            self.assertIn("T03:10", self.note()["until"])
+        self.assertEqual(self.jobs(), [("pending", 0)] * 4)  # not the images' fault
         self.assertEqual(self.drain((2026, 12, 25, 3, 10)), 4)
         self.assertIsNone(self.wait)
         self.assertIsNone(self.note())
+
+    def test_a_limit_lifted_early_lets_the_rest_be_made_in_the_same_run(self):
+        self.drain((2026, 12, 24, 22, 31), self.limit("Dec 30th, 2026 3:10 AM"))
+        running = []
+
+        def run_image(_job, conn, lock):
+            with lock:  # jobs are claimed together, before any of them starts
+                running.append(
+                    conn.execute("SELECT count(*) FROM ai_jobs WHERE status='running'").fetchone()[0]
+                )
+            return True
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(self.drain((2026, 12, 25, 9, 0), run_image), 4)
+        self.assertEqual((running[0], max(running)), (1, 3))
+        self.assertIsNone(self.note())
+        self.assertEqual(out.getvalue().count("makes images again"), 1)
+
+    def test_a_try_that_only_went_wrong_does_not_end_the_wait(self):
+        self.drain((2026, 12, 24, 22, 31), self.limit("Dec 25th, 2026 3:10 AM"))
+        outcomes = iter([AIError("no image within 600s"), AIError("no image within 600s")])
+
+        def run_image(*_a):
+            for error in outcomes:
+                raise error
+            self.limit("Dec 25th, 2026 4:20 AM")()
+
+        self.assertEqual(self.drain((2026, 12, 24, 23, 0), run_image), 3)
+        self.assertIn("T04:20", self.note()["until"])  # the newer answer counts
+        self.assertEqual(sorted(self.jobs()), [("pending", 0)] * 2 + [("pending", 1)] * 2)
 
     def test_without_a_time_the_next_run_asks_again(self):
         self.drain((2026, 12, 24, 22, 31), self.limit("a later time"))
@@ -276,20 +316,22 @@ class RememberedResetTests(unittest.TestCase):
         self.assertEqual(self.c.execute("SELECT count(*) FROM ai_jobs WHERE status='done'").fetchone()[0], 1)
         self.assertIsNotNone(self.note())
 
-    def test_logged_out_is_said_once_and_ends_the_runs_images(self):
+    def test_logged_out_is_said_once_and_checked_again_every_round(self):
         out = io.StringIO()
         with (
             redirect_stdout(out),
-            patch.object(codex, "logged_in", return_value=False) as login,
+            patch.object(codex, "logged_in", side_effect=[False, False, True]),
+            patch.object(queue, "_run_image", return_value=True),
             patch.object(queue, "plan"),
         ):
-            queue.drain(self.c, kinds=["image"])
-            queue.drain(self.c, kinds=["image"])
-        login.assert_called_once()
+            rounds = [queue.drain(self.c, kinds=["image"]) for _ in range(3)]
+        self.assertEqual(rounds, [{}, {}, {"image": {"done": 4, "failed": 0}}])
         self.assertEqual(out.getvalue().count("not logged in"), 1)
+        self.assertFalse(codex.logged_out)
 
     def test_the_run_says_once_until_when_images_wait(self):
         until = (datetime.now().astimezone() + timedelta(minutes=1)).replace(microsecond=0)
+        limit = self.limit("a later time")
         self.c.execute(
             "INSERT INTO metadata VALUES('images_wait',?)", (json.dumps({"until": until.isoformat()}),)
         )
@@ -303,12 +345,11 @@ class RememberedResetTests(unittest.TestCase):
             redirect_stdout(out),
             patch.object(pipeline.report, "VERBOSE", False),
             patch.object(queue, "plan"),
-            patch.object(queue, "_run_image") as draw,
-            patch.object(codex, "logged_in") as login,
+            patch.object(queue, "_run_image", side_effect=limit) as draw,
+            patch.object(codex, "logged_in", return_value=True),
         ):
             pipeline.enrich(run, self.c)
-        draw.assert_not_called()
-        login.assert_not_called()
+        draw.assert_called_once()
         self.assertEqual(out.getvalue().count("wait until"), 1)
         self.assertNotIn("as many as Codex allows", out.getvalue())
 

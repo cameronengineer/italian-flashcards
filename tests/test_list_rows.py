@@ -44,6 +44,13 @@ class ListRowTests(unittest.TestCase):
                 "Come stai?,how are you?": ("Come stai?", "phrase", None),
                 "avere bisogno di…,to need": ("avere bisogno di…", "phrase", None),
                 "la prima volta,the first time": ("la prima volta", "phrase", None),
+                "il gatto/la gatta,cat": ("gatto", "noun", "masculine"),
+                # Two expressions, or a note that belongs to one: kept whole.
+                "buongiorno / buonasera,good day": ("buongiorno / buonasera", "phrase", None),
+                "la strada / la via,street": ("la strada / la via", "phrase", None),
+                "il duomo/la cattedrale,cathedral": ("il duomo/la cattedrale", "phrase", None),
+                "avere fame/la sete,to be hungry": ("avere fame/la sete", "phrase", None),
+                "a presto (ciao),see you soon": ("a presto (ciao)", "phrase", None),
             },
         )
 

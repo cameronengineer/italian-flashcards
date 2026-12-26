@@ -8,7 +8,8 @@ limits and outages. Existing images are never overwritten or deleted.
 A run makes as many images as the plan allows. When Codex says it can't make
 more (usage limit, credits used up, logged out), image work stops for the rest
 of the run (:func:`stopped`) instead of waiting; the remaining images are made
-by a later run, once the time Codex gave (:func:`reset_time`) has passed.
+by a later run. Before the time Codex gave (:func:`reset_time`) a run tries one
+image and makes the rest only if that works: limits are sometimes lifted early.
 After a network or server error the queue does other work and tries again every
 few minutes, as it does for Claude (:class:`flashcards.ai.Gate`).
 """
@@ -58,6 +59,12 @@ _stopped: list[str] = []
 def stopped() -> str | None:
     """Why Codex won't be asked for more images in this run, or None."""
     return _stopped[0] if _stopped else None
+
+
+#: Codex was logged out at the last check. Unlike a stop, it is checked again every
+#: round: the check also fails when the Mac is only busy, and you may log in meanwhile.
+logged_out = False
+LOGGED_OUT = "Codex is not logged in (run `codex login` once)"
 
 
 def stop(reason: str) -> None:

@@ -323,7 +323,7 @@ def enrich(run: Run, conn) -> None:
     if options.images == 0:
         report.item("images", "off ([run] image_limit = 0)")
     elif until := queue.images_wait(conn):
-        report.item("images", until)
+        report.item("images", f"{until}; one is tried now, in case it is over sooner")
     elif options.images is None:
         report.item("images", "as many as Codex allows (stops when its usage limit is reached)")
     elif options.images:
@@ -399,13 +399,14 @@ def enrich(run: Run, conn) -> None:
 
 def media_so_far(run: Run, conn) -> None:
     """Audio, small copies and a sync of what is finished, before a wait for the rest.
+    Words Claude still has to look at get no audio yet: their Italian may change.
     What fails here is tried again, and reported, by ``audio`` and ``compress``."""
     from .commands import media
 
     made, before = [], run.recorded
     if run.options.audio != 0 and run.options.on("audio"):
         try:
-            _record(run)
+            _record(run, settled=True)
         except (FileNotFoundError, ValueError):
             pass  # no / empty .elevenlabs key
         if run.recorded > before:
@@ -419,14 +420,14 @@ def media_so_far(run: Run, conn) -> None:
         report.line("── meanwhile: " + " · ".join([*made, f"Anki: {synced}"]))
 
 
-def _record(run: Run) -> dict:
+def _record(run: Run, *, settled: bool = False) -> dict:
     """Make the audio still missing, within the run's limit. "generated" is the run's total."""
     from .commands import media
 
     limit = run.options.audio
     if limit is not None:
         limit -= run.recorded
-    made = media.generate_audio(workers=run.options.audio_workers, limit=limit)
+    made = media.generate_audio(workers=run.options.audio_workers, limit=limit, settled=settled)
     run.recorded += made["generated"]
     return {**made, "generated": run.recorded}
 
@@ -528,7 +529,7 @@ def conclude(run: Run, conn) -> dict:
     from . import codex
 
     run.summary["audits"] = audited = content_review.audit_coverage(conn)
-    run.summary["images_stopped"] = codex.stopped()
+    run.summary["images_stopped"] = codex.stopped() or (codex.LOGGED_OUT if codex.logged_out else None)
     from . import ai
 
     run.summary["claude_stopped"] = ai.limit_reached()
