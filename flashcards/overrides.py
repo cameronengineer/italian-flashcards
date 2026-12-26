@@ -11,10 +11,11 @@ SIMPLE = {"display", "gender", "plural", "english_plural", "ipa", "etymology"}
 #: cards, form_drops {"tense|subject": reason} for forms that are not natural Italian
 #: (a noun phrase's "tense" is its kind and its subject the number: "prep-su|plural"),
 #: dropped_examples [film line, …] that show another word (lexicon.film_examples),
-#: dropped_warnings ["il porto = port", …] that don't help (kept_warnings).
+#: dropped_warnings ["il porto = port", …] that don't help (kept_warnings),
+#: picture: the image_key of a word whose meaning changed after its picture was drawn.
 FORM_FIELDS = {"form_prompts", "form_drops"}
 DROPPED_LINES = {"dropped_examples", "dropped_warnings"}
-OUTSIDE_LEXEME = FORM_FIELDS | DROPPED_LINES
+OUTSIDE_LEXEME = FORM_FIELDS | DROPPED_LINES | {"picture"}
 SUPPORTED = SIMPLE | {"forms", "senses", "fact"} | OUTSIDE_LEXEME
 
 
@@ -29,7 +30,7 @@ def set_override(conn, lexeme_id, field, value, *, reason="JSONL edit", author="
     """Record a human value for a field; True if it is new or different."""
     if field not in SUPPORTED:
         raise ValueError(f"Unsupported human field {field!r}; supported: {sorted(SUPPORTED)}")
-    if field in SIMPLE and value is not None and not isinstance(value, str):
+    if field in SIMPLE | {"picture"} and value is not None and not isinstance(value, str):
         raise ValueError(f"{field} must be text or null")
     if field in {"forms", "fact"} and not isinstance(value, dict):
         raise ValueError(f"{field} must be an object")
@@ -203,6 +204,9 @@ def apply(conn, lexeme_id: str | None = None):
             )
         elif field == "senses":
             save_senses(conn, lid, value, "human")
+        elif field == "picture":
+            conn.execute("UPDATE lexemes SET image_key=? WHERE id=?", (value, lid))
+            continue
         elif field in OUTSIDE_LEXEME:
             apply_form_prompts(conn, lid)
             continue

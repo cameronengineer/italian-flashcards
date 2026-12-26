@@ -194,6 +194,8 @@ AUDIT_CHANGES = {
     "hint": "the short hint under that prompt (empty removes it)",
     "note": "the usage note on the back of the word's card (empty removes it)",
     "fact": "the fact on the word's card (empty removes it)",
+    "picture": "draw the word a new picture. Only together with a new meaning that is a different "
+    "thing from the old one (averse → alien), never for a rewording (value: what changed)",
     "auxiliary": "the verb's auxiliary for the meaning taught: avere or essere (its compound "
     "tenses are built from it)",
     "drop_example": "remove an example sentence that does not use this word in this meaning, or "

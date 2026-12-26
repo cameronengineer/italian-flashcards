@@ -530,6 +530,27 @@ def _retire_removed_lists(conn: sqlite3.Connection, removed: list[str]) -> int:
     return len(keys)
 
 
+def new_picture(conn: sqlite3.Connection, lexeme_id: str) -> str:
+    """The ``image_key`` for a new picture of a word whose meaning has changed. Its
+    cards show the old picture until the new one is drawn (``shown_image``)."""
+    lemma, pos, old = conn.execute(
+        "SELECT lemma, pos, image_key FROM lexemes WHERE id=?", (lexeme_id,)
+    ).fetchone()
+    meaning = conn.execute(
+        "SELECT prompt FROM senses WHERE lexeme_id=? AND active=1 ORDER BY idx", (lexeme_id,)
+    ).fetchone()[0]
+    key = f"{own_image_key(lemma, pos)}::{meaning}"
+    if key != old:
+        row = conn.execute("SELECT value FROM metadata WHERE key='replaced_images'").fetchone()
+        replaced = json.loads(row[0]) if row else {}
+        replaced[key] = shown_image(conn, old)
+        conn.execute(
+            "INSERT OR REPLACE INTO metadata VALUES('replaced_images',?)",
+            (json.dumps(replaced, ensure_ascii=False, sort_keys=True),),
+        )
+    return key
+
+
 def _assign_images(conn: sqlite3.Connection) -> None:
     """Reuse an existing image per root where one exists; never delete.
 
@@ -538,12 +559,18 @@ def _assign_images(conn: sqlite3.Connection) -> None:
     often already has the picture) gets an image key of its own, so its own picture
     is drawn. Pictures of words that have, or had, a card never change here, except
     that one drawn for a word alone is always the one it shows, also after an older
-    database is restored.
+    database is restored, and one drawn again for a new meaning (the override
+    "picture") goes before that.
     """
     from .planning import CARD_ROOTS
 
+    redrawn = {
+        lid: json.loads(value)
+        for lid, value in conn.execute("SELECT lexeme_id, value_json FROM overrides WHERE field='picture'")
+    }
     for lid, lemma, pos in conn.execute("SELECT id, lemma, pos FROM lexemes").fetchall():
-        if image_exists(own := own_image_key(lemma, pos)):
+        own = redrawn.get(lid) or own_image_key(lemma, pos)
+        if lid in redrawn or image_exists(own):
             conn.execute("UPDATE lexemes SET image_key = ? WHERE id = ?", (own, lid))
     rows = conn.execute(
         "SELECT id, lemma, pos, display, image_key, key_list, "
@@ -557,6 +584,9 @@ def _assign_images(conn: sqlite3.Connection) -> None:
             owner.setdefault(r["image_key"], r["id"])
     have = 0
     for r in rows:
+        if r["id"] in redrawn:
+            have += image_exists(r["image_key"])
+            continue
         key, own = r["image_key"], own_image_key(r["lemma"], r["pos"])
         first_card = r["has_card"] and not r["key_list"]
         exists = image_exists(key)
