@@ -128,6 +128,15 @@ class NounTests(DictionaryTests):
             },
         )
 
+    def test_a_noun_that_is_a_plural_has_a_plural_article(self):
+        self.check(
+            ("lemma", "display", "gender"),
+            {
+                "gli gnocchi,gnocchi": ("gnocchi", "gli gnocchi", "masculine"),
+                "le nozze,wedding": ("nozze", "le nozze", "feminine"),
+            },
+        )
+
     def test_plurals(self):
         self.check(
             ("display", "plural"),

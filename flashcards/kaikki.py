@@ -341,6 +341,11 @@ def gender(entry: dict) -> str | None:
     return "both" if len(genders) == 2 else next(iter(genders), None)
 
 
+def plural_only(entry: dict) -> bool:
+    """Whether the headword is itself a plural: jeans m pl, nozze f pl."""
+    return bool(re.search(r"\b[mf] pl\b", " ".join(entry.get("head", [])).split("(", 1)[0]))
+
+
 def noun_forms(entry):
     singular = gender(entry)
     result = [{"form": entry["word"], "number": "singular", "gender": singular}]
