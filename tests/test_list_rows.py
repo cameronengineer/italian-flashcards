@@ -34,6 +34,9 @@ class ListRowTests(unittest.TestCase):
                 "gli occhiali,glasses": ("occhiali", "noun", "masculine"),
                 "un'amica,friend": ("amica", "noun", "feminine"),
                 "l’acqua,water": ("acqua", "noun", None),  # l' is either gender
+                "lo studente/la studentessa,student": ("studente", "noun", "masculine"),
+                "il/la collega,colleague": ("collega", "noun", "masculine"),
+                "i/le clienti,customers": ("clienti", "noun", "masculine"),
                 "bello/a/i/e,beautiful": ("bello", None, None),
                 "sei (6),six": ("sei", None, None),
                 "Ciao!,hi": ("ciao", None, None),
