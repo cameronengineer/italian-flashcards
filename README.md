@@ -260,7 +260,7 @@ run, including studied cards and their review history. Generated data and media 
 | kind | Input |
 |---|---|
 | `csv` | `italian,english` CSV (words, expressions, sentences, sentence stems) |
-| `cils` | CILS lists — uses the lemma (`italian_original`) and part of speech (`function`) columns |
+| `cils` | CILS lists — uses the lemma (`italian_original`) and part of speech (`function`) columns; a row that shows a noun but is listed as an adjective first (*il dolce*) teaches both words |
 | `verbs` | CSV of infinitives |
 | `avere` | avere-expressions |
 | `subtlex` | the most frequent verbs / nouns / adjectives / adverbs from SUBTLEX-IT (`verb_limit`, `noun_limit`, `adjective_limit`, `adverb_limit`) |

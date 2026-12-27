@@ -338,7 +338,15 @@ class ImageSlotTests(unittest.TestCase):
     def test_an_interrupted_plan_leaves_nothing_behind_for_an_image_to_save(self):
         self.phrase("p")
         self.image("x", 0)
-        interrupted, held = threading.Event(), []
+        drawing, interrupted, held = threading.Event(), threading.Event(), []
+
+        def draw(_subject):
+            drawing.set()
+            self.assertTrue(interrupted.wait(5))
+
+        def answer(_t):
+            self.assertTrue(drawing.wait(5))  # an image not yet started would rightly stay pending
+            return phrase_result(["p"])
 
         def plan(conn):
             if not self.status()["p"] == "done":
@@ -358,7 +366,7 @@ class ImageSlotTests(unittest.TestCase):
             patch.object(queue, "plan", side_effect=plan),
             self.assertRaises(KeyboardInterrupt),
         ):
-            self.drain(lambda _s: self.assertTrue(interrupted.wait(5)), lambda _t: phrase_result(["p"]))
+            self.drain(draw, answer)
         self.assertEqual((held, self.status()["x"]), ([True], "done"))
         self.assertEqual(self.c.execute("SELECT priority FROM ai_jobs WHERE subject='p'").fetchone()[0], 0)
 
@@ -443,20 +451,20 @@ class ImageSlotTests(unittest.TestCase):
         self.phrase("p")
         for i in range(5):
             self.image(f"x{i}", i)
-        refilled, stopped = threading.Event(), []
+        all_running, stopped = threading.Barrier(4), []  # p, x1, x2 and x3
 
         def draw(subject):
             if subject == "x0":
                 return
+            all_running.wait(5)
             if subject == "x3":  # in the slot x0 left
-                refilled.set()
                 raise KeyboardInterrupt
             self.assertTrue(queue.STOP.wait(5))
             stopped.append(subject)
             raise ai.AIError("interrupted")
 
         def provider(_task):
-            self.assertTrue(refilled.wait(5))
+            all_running.wait(5)
             self.assertTrue(queue.STOP.wait(5))
             stopped.append("p")
             raise ai.AIError("interrupted")

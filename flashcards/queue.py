@@ -328,7 +328,8 @@ def _plan_words_and_images(conn, p: "_Planning") -> None:
             exists = conn.execute(
                 "SELECT status FROM ai_jobs WHERE kind=? AND subject=?", (kind, lx["id"])
             ).fetchone()
-            need = lx["id"] not in senses
+            # A noun set aside as "only the adjective" gets its card once a course teaches it.
+            need = lx["id"] not in senses or bool(lx["ignored"] and payload.get("taught_as_noun"))
             added[kind] += enqueue(
                 kind, lx["id"], pri, payload, reopen=bool(need and exists and exists[0] == "done")
             )
@@ -628,6 +629,14 @@ def _glosses_by_list(conn, lexeme_id: str) -> dict[str, list[str]]:
     return out
 
 
+def _taught_as_noun(conn, lexeme_id: str) -> bool:
+    """Does a course row teach this noun beside its adjective (il dolce, aggettivo - sostantivo)?"""
+    return any(
+        json.loads(r[0]).get("context", {}).get("taught_as_noun")
+        for r in conn.execute("SELECT payload FROM source_observations WHERE lexeme_id=?", (lexeme_id,))
+    )
+
+
 def _context_lines(conn, lexeme_id: str) -> list[str]:
     out = []
     for r in conn.execute(
@@ -708,6 +717,7 @@ def _lexeme_payload(conn, lx: sqlite3.Row) -> dict:
             "gender": lx["gender"],
             "meaning_evidence": {"candidates": candidates},
             "also_listed_as": also,
+            "taught_as_noun": _taught_as_noun(conn, lx["id"]),
             "plural": lx["plural"],
             "forms": json.loads(lx["forms_json"] or "{}"),
             "source_entry": entry.get("word") if entry else None,
@@ -860,6 +870,8 @@ def _ignored(conn, answer) -> str | None:
 
 
 def _check_word(payload, item):
+    if payload.get("taught_as_noun"):
+        item["ignore"] = False  # a course teaches it: it always has a card
     if item.get("ignore"):  # an ignored entry needs no card text
         item["senses"] = [s for s in item["senses"] if s["prompt"].strip()]
     elif not item["senses"] or any(not s["prompt"].strip() for s in item["senses"]):

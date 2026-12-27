@@ -11,7 +11,7 @@ import csv
 import random
 import re
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from . import decks, srt
@@ -460,6 +460,10 @@ def _read_cils(l: ListDef) -> list[Item]:
                 context={"cils_function": r.get("function", "")},
             )
         )
+        # "dolce, il dolce, aggettivo - sostantivo, dessert": the noun is a word of its own.
+        uses = re.split(r"\s[-–]\s", r.get("function", ""))
+        if article and pos not in (None, "noun") and "noun" in map(cils_pos, uses[1:]):
+            out.append(replace(out[-1], pos="noun", context={**out[-1].context, "taught_as_noun": True}))
     return out
 
 
