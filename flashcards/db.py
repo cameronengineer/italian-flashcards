@@ -5,15 +5,17 @@
   lexemes, senses            one record per root word; what it means on a card
   lists, list_items          what to learn and which roots each list holds
   source_observations        every input row, as read (lineage for meanings)
-  overrides                  your edits, applied over AI and dictionary data
+  overrides                  your edits and the audit's fixes, applied over AI and
+                             dictionary data
   ai_jobs, ai_cache          the durable AI queue; every AI answer
-  form_prompts, form_exclusions, word_facts, film_glosses, cue_fixes
+  form_prompts, form_exclusions, word_facts, film_glosses, film_lines, cue_fixes
                              what Claude wrote
   mnemonics, mistakes        leech-doctor memory aids; practice mistakes
   v4_notes                   the notes Anki should hold (rebuilt every build)
   identity, retirements, sync_runs, card_knowledge
                              what was sent to Anki, and what you know
-  audits                     latest AI audit verdict per note
+  audit_reviews              each card content the audit reviewed, and how it ended
+  audits                     its old per-note verdicts: kept, no longer read or written
   asset_manifest, metadata   media provenance; checkpoints
 
 An existing database is upgraded by ``MIGRATIONS`` (tracked with
@@ -163,7 +165,7 @@ CREATE TABLE IF NOT EXISTS form_exclusions (
     source_id TEXT, reason TEXT NOT NULL, PRIMARY KEY(lexeme_id,tense,person)
 );
 CREATE TABLE IF NOT EXISTS word_facts (
-    word           TEXT PRIMARY KEY,      -- facts.normalise(word)
+    word           TEXT PRIMARY KEY,      -- facts.row_key: the spelling, or the lexeme id of a word that shares it
     has_fact       INTEGER NOT NULL,
     kind           TEXT,                  -- tasks.FACT_KINDS
     fact           TEXT,
@@ -177,6 +179,14 @@ CREATE TABLE IF NOT EXISTS film_glosses (
     key         TEXT PRIMARY KEY,           -- md5 of the line as shown (lexicon.film_line_key)
     italian     TEXT NOT NULL,
     words       TEXT NOT NULL,              -- JSON [{"it": …, "en": …}], in line order
+    model       TEXT,
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS film_lines (
+    key         TEXT PRIMARY KEY,           -- md5 of the line as shown (lexicon.film_line_key)
+    italian     TEXT NOT NULL,
+    ok          INTEGER NOT NULL,           -- 0: broken Italian (machine-translated subtitles); no card shows it
+    reason      TEXT,
     model       TEXT,
     created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -239,7 +249,7 @@ CREATE TABLE IF NOT EXISTS card_knowledge (
     PRIMARY KEY(key, direction, card_id)
 );
 
--- ── AUDITS: latest AI audit per note ───────────────────────────────────
+-- ── AUDITS: old per-note verdicts, kept but no longer read or written ───
 CREATE TABLE IF NOT EXISTS audits (
     natural_key    TEXT NOT NULL,         -- the note key
     direction      TEXT NOT NULL,         -- always 'note'
@@ -252,6 +262,22 @@ CREATE TABLE IF NOT EXISTS audits (
     model          TEXT,
     audited_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (natural_key, direction)
+);
+
+-- The one record of `./run.sh audit` (card_audit.py): one row per card content and
+-- rules version, so nothing is reviewed twice.
+CREATE TABLE IF NOT EXISTS audit_reviews (
+    card_hash   TEXT NOT NULL,              -- quality.note_hash of the card as reviewed
+                                            -- (or a warning box line's: card_audit.load_warnings)
+    rules       TEXT NOT NULL,              -- tasks.AUDIT_RULES_VERSION
+    lexeme_id   TEXT,
+    outcome     TEXT NOT NULL,              -- passed | dismissed | fixed | unresolved | unchanged
+                                            -- (its word was corrected, this card reads the same)
+    problems    TEXT,                       -- JSON: what was reported, and each decision
+    changes     TEXT,                       -- JSON: the changes made to its word
+    rounds      INTEGER NOT NULL DEFAULT 0, -- fixer → checker rounds
+    reviewed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (card_hash, rules)
 );
 
 -- ── Media provenance and checkpoints ───────────────────────────────────

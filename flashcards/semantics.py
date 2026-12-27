@@ -83,14 +83,67 @@ def primary(conn, lid):
     ).fetchone()
 
 
+def _stored(row, column) -> dict:
+    """A row's JSON column; {} when it is empty or wasn't selected."""
+    return json.loads(row[column] or "{}") if row and column in row.keys() else {}
+
+
 def features(sense):
-    return json.loads(sense["features"] or "{}") if sense and "features" in sense.keys() else {}
+    return _stored(sense, "features")
+
+
+#: How Claude words a compound tense whose English alone would fit both auxiliaries: "I
+#: changed" is ho cambiato (qualcosa) and sono cambiato. Never "it": that is l'ho cambiato.
+_WITH_OBJECT = (
+    "transitive: {0} qualcosa. In passato prossimo and condizionale passato only, "
+    "end the English with (something): I {1} / I have {1} (something)"
+)
+#: Verbs with either auxiliary whose features and source can leave it open. They take
+#: avere, except for the meanings under ``essere``.
+_MIXED_VERBS = {
+    "cambiare": {"construction": _WITH_OBJECT.format("cambiare", "changed")},
+    "passare": {
+        "essere": {"to go by", "to pass by", "to stop by", "to drop by"},  # il tempo è passato
+        "construction": _WITH_OBJECT.format("passare", "passed"),
+    },
+    "saltare": {},  # ho saltato, also to skip; essere only with where to (è saltato giù)
+    "convivere": {},  # essere is rare
+}
+
+#: Verbs used only of things and events, in the third person (basta, avvengono).
+THIRD_PERSON = {"accadere", "avvenire", "bastare", "occorrere", "spettare"}
+
+
+def _mixed_auxiliary(lx, sense, rules) -> dict:
+    """Usage rules for a verb the dictionary gives both auxiliaries and Claude neither:
+    the auxiliary of the meaning taught, so its compound tenses don't wait for a choice
+    nobody makes. {} when nothing settles it: no compound tense beats a wrong one."""
+    candidates = _stored(sense, "context").get("candidates", [])
+    chosen = next((c for c in candidates if c.get("source_id") == sense["source_id"]), {})
+    # An object always takes avere, so evidence that names only that use settles it.
+    source = " ".join([*chosen.get("tags", []), (chosen.get("context") or {}).get("cils_function", "")])
+    transitive = any(
+        re.search(r"\btransitiv[eo]\b", text) and "intransitiv" not in text
+        for text in (rules.get("construction") or "", source)
+    )
+    known = _MIXED_VERBS.get(lx["lemma"])
+    if not transitive:
+        if known is None:
+            return {}
+        if known.get("essere", set()) & {m.strip() for m in re.split(r"[/;,]", normal(sense["prompt"]))}:
+            return {"auxiliary": "essere"}
+    wording = (known or {}).get("construction")
+    return {"auxiliary": "avere"} | ({"construction": wording} if wording else {})
 
 
 def usage(lx, sense=None):
     """Constraints attach to meaning, never to every meaning of a homonymous verb."""
     result = dict(features(sense))
     meaning = normal(sense["prompt"]) if sense else ""
+    if sense and not result.get("auxiliary") and _stored(lx, "forms_json").get("auxiliary") == "both":
+        result.update(_mixed_auxiliary(lx, sense, result))
+    if lx["lemma"] in THIRD_PERSON and not result.get("persons"):
+        result.update(persons=["lui_lei", "loro"], no_imperative=True)
     # An event can happen in singular or plural; first/second person drills are
     # inappropriate for this meaning (succedere also has succession meanings).
     alternatives = {m.strip() for m in re.split(r"[/;,]", meaning)}
@@ -106,6 +159,72 @@ def usage(lx, sense=None):
             no_imperative=True,
         )
     return result
+
+
+_BY_ITSELF = {"avere": "when someone does it", "essere": "when it happens by itself"}
+_OBJECT = {"avere": "with an object", "essere": "with no object"}
+_MOVEMENT = {"avere": "for the activity", "essere": "for going somewhere"}
+_PEOPLE = {"avere": "for people", "essere": "for things"}
+_MODAL = {"avere": "usually", "essere": "often before a verb that takes it"}  # sono dovuto andare
+#: Verbs whose meaning on the card is said with both auxiliaries: {verb: (its English,
+#: when to use each)}. The other verbs Wiktionary gives both were checked too: they take
+#: the second one only in another meaning (crescere: avere is to raise children).
+_BOTH_AUXILIARIES = {
+    "affondare": ("sink", _BY_ITSELF),
+    "aumentare": ("increase", _BY_ITSELF),
+    "bruciare": ("burn", _BY_ITSELF),  # ho bruciato la cena, la casa è bruciata
+    "cambiare": ("change", _BY_ITSELF),
+    "cessare": ("cease", _BY_ITSELF),
+    "cominciare": ("begin", _BY_ITSELF),  # ho cominciato a leggere, il film è cominciato
+    "cuocere": ("cook", _BY_ITSELF),
+    "diminuire": ("decrease", _BY_ITSELF),
+    "finire": ("finish", _BY_ITSELF),
+    "incominciare": ("begin", _BY_ITSELF),
+    "iniziare": ("begin", _BY_ITSELF),
+    "migliorare": ("improve", _BY_ITSELF),
+    "peggiorare": ("worsen", _BY_ITSELF),
+    "ricominciare": ("start again", _BY_ITSELF),
+    "riprendere": ("resume", _BY_ITSELF),
+    "rotolare": ("roll", _BY_ITSELF),
+    "soffocare": ("suffocate", _BY_ITSELF),
+    "terminare": ("finish", _BY_ITSELF),
+    "continuare": ("continue", _PEOPLE),  # ho continuato a leggere, la festa è continuata
+    "fallire": ("fail", _PEOPLE),
+    "proseguire": ("go on", _PEOPLE),
+    "procedere": (  # ho proceduto all'analisi, sono proceduto lentamente
+        "proceed",
+        {"avere": "for carrying on with something", "essere": "for moving forward or how things go"},
+    ),
+    "passare": ("pass", _OBJECT),  # ho passato l'esame, il tempo è passato
+    "penetrare": ("penetrate", _OBJECT),
+    "risalire": ("go back up", _OBJECT),
+    "salire": ("go up", _OBJECT),  # ho salito le scale, sono salito in camera
+    "scendere": ("go down", _OBJECT),
+    "correre": ("run", _MOVEMENT),  # ho corso un'ora, sono corso a casa
+    "saltare": ("jump", _MOVEMENT),
+    "volare": ("fly", _MOVEMENT),
+    "dovere": ("have to", _MODAL),
+    "potere": ("be able to", _MODAL),
+    "volere": ("want", _MODAL),
+}
+#: Said with either auxiliary, no difference: è piovuto, ha piovuto; ho vissuto a Roma,
+#: sono vissuto a Roma.
+_EITHER = {"appartenere", "atterrare", "durare", "grandinare", "nevicare", "piovere", "vivere"}
+
+
+def auxiliary_label(lx, sense) -> str | None:
+    """The auxiliary on an infinitive's card: the one of the meaning taught (as in its
+    passato prossimo cards), and the other one too when that meaning also takes it."""
+    aux = usage(lx, sense).get("auxiliary") or _stored(lx, "forms_json").get("auxiliary")
+    if aux not in ("avere", "essere"):
+        return "avere / essere" if aux == "both" else None
+    other = "essere" if aux == "avere" else "avere"
+    if lx["lemma"] in _EITHER:
+        return f"{aux} or {other}"
+    english, when = _BOTH_AUXILIARIES.get(lx["lemma"], ("", {}))
+    if not when or not sense or not re.search(rf"\b{english}\b", normal(sense["prompt"])):
+        return aux
+    return f"{aux} {when[aux]}, {other} {when[other]}"
 
 
 _ALL_PERSONS = {"io", "tu", "lui_lei", "noi", "voi", "loro"}
@@ -149,7 +268,7 @@ def noun_variant(lx, sense, plural=False):
     if not plural:
         return (lx["lemma"], f.get("singular_gender") or lx["gender"], sense["prompt"])
     word = f.get("plural") or lx["plural"]
-    english = f.get("english_plural") or lx["english_plural"]
+    english = lx["english_plural"] or f.get("english_plural")  # the word's own is the corrected one
     gender = f.get("plural_gender")
     if not gender:
         matches = [v for v in variants if v.get("number") == "plural" and v.get("form") == word]
@@ -170,6 +289,28 @@ def noun_variant(lx, sense, plural=False):
     return (word, gender, english)
 
 
+def phrase_variant(lx, sense, plural=False):
+    """``noun_variant`` for a noun phrase, which needs less: the Italian only has
+    to be natural. A noun for either sex uses its masculine (il mio giudice), a
+    loanword keeps its form (i miei manager), and English without a plural of its
+    own repeats the word (nelle ricerche = in the research)."""
+    row = dict(lx)
+    either = "both" in (row["gender"], features(sense).get("singular_gender"))
+    if either:
+        row["gender"] = "masculine"
+        info = json.loads(row["forms_json"] or "{}")
+        row["forms_json"] = json.dumps(info | {"noun_forms": []})
+        row["plural"] = (row["plural"] or "").split(" / ")[0]
+    if plural:
+        row["plural"] = row["plural"] or row["lemma"]
+        row["english_plural"] = row["english_plural"] or sense["prompt"]
+    found = noun_variant(row, sense, plural)
+    if found and either:
+        gender = "masculine" if found[1] == "both" else found[1]
+        return (found[0].split(" / ")[0], gender, found[2])  # turisti / turiste
+    return found
+
+
 def note_hold(conn, key):
     """Reason a drill isn't published: it is removed from Anki automatically.
 
@@ -185,7 +326,7 @@ def note_hold(conn, key):
                 sense
                 and lx
                 and ":".join(parts[4:]) == form_suffix(sense).lstrip(":")
-                and not noun_variant(lx, sense, plural=True)
+                and not phrase_variant(lx, sense, plural=True)
             ):
                 return "Choose a meaning-specific plural and gender before publishing this drill"
         return None

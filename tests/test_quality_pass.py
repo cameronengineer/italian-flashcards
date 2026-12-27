@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from flashcards import notes, overrides, queue, reconcile, semantics, srt
+from flashcards import card_audit, notes, overrides, queue, reconcile, semantics, srt
 from flashcards import lists
 from .support import database, desired, lexeme
 
@@ -92,6 +92,24 @@ class StableKeyTests(unittest.TestCase):
         self.assertEqual(plan.retire_dependencies[2], ("vocab:x:0", "Recognition"))
         self.assertEqual(plan.keep_unmapped, 1)
 
+    def test_a_word_that_left_its_last_list_leaves_anki(self):
+        c = database(self)
+        lexeme(c)  # still in a list
+        lexeme(c, lid="y", lemma="colon")
+        current = self.note("vocab:x:0", 1, desired(c))
+        old = [
+            self.note(k, i) for i, k in enumerate(("vocab:y:0", "vocab:y:0@test", "nphrase:y:di:singular"), 2)
+        ]
+        unknown = self.note("vocab:z:0", 9)  # not a word this database knows: left alone
+        c.execute("UPDATE lexemes SET key_list='test'")
+        self.assertEqual(self.plan(c, [current, *old]).retire, [])
+        c.execute("DELETE FROM list_items WHERE lexeme_id='y'")
+        plan = self.plan(c, [current, *old, unknown])
+        self.assertEqual((plan.retire, plan.keep_unmapped), (old, 1))
+        self.assertEqual(set(plan.retirement_reasons.values()), {"No longer in any list"})
+        c.execute("DELETE FROM list_items")  # no list has been read: that says nothing
+        self.assertEqual(self.plan(c, [current, *old]).retire, [])
+
     def test_nothing_is_retired_while_the_stable_card_is_waiting(self):
         c = database(self)
         lexeme(c)
@@ -156,6 +174,47 @@ class IgnoreTests(unittest.TestCase):
             kept = {**self.answer(), "senses": []}
             queue._validate_text_result("lexeme_enrich", [{"id": "x"}], [{"subject": "x"}], {"words": [kept]})
 
+    def test_a_noun_a_course_teaches_beside_its_adjective_is_never_ignored(self):
+        c = database(self)
+        for lid, lemma in (("x", "cieco"), ("y", "colon")):
+            lexeme(c, lid, lemma=lemma)
+
+        def replan(subject="x"):
+            with (
+                patch.object(queue, "_kaikki_entry", return_value=None),
+                patch.object(queue.kaikki, "version", return_value="v"),
+                patch.object(queue, "image_exists", return_value=True),
+            ):
+                queue.plan(c)
+            return c.execute(
+                "SELECT status, payload FROM ai_jobs WHERE kind='lexeme_enrich' AND subject=?", (subject,)
+            ).fetchone()
+
+        replan()
+        for lid in ("x", "y"):  # Claude has set both aside
+            queue._apply_lexeme(c, self.answer(id=lid, ignore=True, ignore_reason="Only the adjective."), "t")
+        c.execute("UPDATE ai_jobs SET status='done'")
+        self.assertEqual(replan()["status"], "done")
+        # The course now shows "il cieco, aggettivo - sostantivo".
+        row = {"english": "blind person", "context": {"taught_as_noun": True}}
+        c.execute(
+            "INSERT INTO source_observations VALUES('test','9','x','il cieco',?,'h','g')", (json.dumps(row),)
+        )
+        job = replan()
+        payload = json.loads(job["payload"])
+        self.assertEqual((job["status"], payload["taught_as_noun"]), ("pending", True))
+        self.assertEqual(replan("y")["status"], "done")  # no course teaches it
+        self.assertNotIn("taught_as_noun", json.loads(replan("y")["payload"]))
+        # Even if Claude would set it aside again, it has a card, and isn't asked a third time.
+        answer = self.answer(ignore=True, ignore_reason="Only the adjective.")
+        queue._check_word({"taught_as_noun": True}, answer)
+        queue._apply_lexeme(c, answer, "t")
+        self.assertIsNone(c.execute("SELECT ignored FROM lexemes WHERE id='x'").fetchone()[0])
+        c.execute("UPDATE ai_jobs SET status='done'")
+        self.assertEqual(replan()["status"], "done")
+        with self.assertRaisesRegex(ValueError, "Empty sense"):  # no text: asked again, not dropped
+            queue._check_word({"taught_as_noun": True}, {**answer, "ignore": True, "senses": []})
+
     def test_kept_answer_clears_an_earlier_ignore_and_your_edit_always_keeps_it(self):
         c = database(self)
         lexeme(c)
@@ -200,6 +259,65 @@ class RegenerationTests(unittest.TestCase):
         recorded = self.c.execute("SELECT fingerprint FROM ai_jobs WHERE kind='lexeme_enrich'").fetchone()[0]
         self.assertNotEqual(recorded, "made-by-the-old-formula")
         self.assertEqual(sum(queue.plan(self.c).values()), 0)  # and it stays quiet afterwards
+
+    def test_a_real_change_in_the_run_that_changes_the_formula_still_counts(self):
+        queue.plan(self.c)
+        self.c.execute("UPDATE ai_jobs SET status='done', fingerprint='made-by-the-old-formula'")
+        self.c.execute("INSERT OR REPLACE INTO metadata VALUES('fingerprint_version','3')")
+        meanings = {"candidates": [{"source_id": "m1", "glosses": ["a new meaning"]}]}
+        real = queue._lexeme_payload
+        with patch.object(
+            queue,
+            "_lexeme_payload",
+            lambda conn, lx: {
+                **real(conn, lx),
+                "meaning_evidence": meanings,
+                "_meaning_ids": {"m1": "dictionary:new"},
+            },
+        ):
+            self.assertEqual(queue.plan(self.c), {"lexeme_enrich": 1})
+
+    def test_a_fact_is_checked_again_for_another_word_but_not_for_a_correction(self):
+        fact = {"id": "saggio", "italian": "il saggio", "meaning": "essay", "fact": "From sage."}
+        queue._enqueue(self.c, "fact_check", "saggio", 1, fact)
+        self.c.execute("UPDATE ai_jobs SET status='done' WHERE kind='fact_check'")
+        for corrected in ({"meaning": "paper"}, {"italian": "i saggi"}):
+            fact |= corrected
+            self.assertFalse(queue._enqueue(self.c, "fact_check", "saggio", 1, fact))
+        fact |= {"italian": "saggio", "meaning": "wise"}
+        self.assertTrue(queue._enqueue(self.c, "fact_check", "saggio", 1, fact))
+
+    def test_an_edited_gloss_asks_again_but_another_list_does_not(self):
+        def plan(glosses):
+            payload = {
+                "id": "x",
+                "_glosses": glosses,
+                "list_glosses": [g for given in glosses.values() for g in given],
+            }
+            with patch.object(queue, "_lexeme_payload", return_value=payload):
+                return queue.plan(self.c)["lexeme_enrich"]
+
+        plan({"a": ["house"]})
+        self.c.execute("UPDATE ai_jobs SET status='done'")
+        self.assertEqual(plan({"a": ["house"], "film": ["home"]}), 0)  # a list added
+        self.assertEqual(plan({"a": ["house", "home"], "film": ["home"]}), 0)  # a row added
+        self.assertEqual(plan({"a": ["house", "home"]}), 0)  # a list taken out
+        self.assertEqual(self.pending("lexeme_enrich"), 0)
+        self.assertEqual(plan({"a": ["home", "household"]}), 1)  # your list says something else now
+
+    def test_a_cue_group_that_lost_a_corrected_word_is_not_compared_again(self):
+        for lid, lemma in (("y", "dimora"), ("z", "abitazione")):
+            lexeme(self.c, lid, lemma=lemma)
+            overrides.save_senses(self.c, lid, [{"prompt": "house"}], "claude:test")
+        self.assertEqual(queue.plan(self.c)["disambiguate"], 1)
+        self.c.execute("UPDATE ai_jobs SET status='done', updated_at='2026-01-01'")
+        overrides.set_override(self.c, "z", "senses", [{"prompt": "dwelling"}], author="audit")
+        overrides.apply(self.c, "z")
+        self.assertEqual(queue.plan(self.c)["disambiguate"], 0)
+        self.assertEqual(self.pending("disambiguate"), 0)
+        lexeme(self.c, "w", lemma="alloggio")
+        overrides.save_senses(self.c, "w", [{"prompt": "house"}], "claude:test")
+        self.assertEqual(queue.plan(self.c)["disambiguate"], 1)  # a new word does need telling apart
 
     def test_bump_regenerates_everything_while_current_cards_stay_published(self):
         queue.plan(self.c)
@@ -283,6 +401,22 @@ class FilmNameTests(unittest.TestCase):
         self.assertEqual(status["Aspetta"], "resolved")
         self.assertEqual(status["Ecco"], "resolved")
         self.assertEqual([t.status for t in tokens if t.text == "Bruno"], ["excluded_name", "excluded_name"])
+
+    def test_a_form_resolves_to_its_base_word_not_another_form_listed_as_a_lemma(self):
+        # Wiktionary lists "leggere" (feminine plural of leggero) as an adjective too.
+        forms = {
+            "leggeri": [("leggere", "adj", "masculine plural"), ("leggero", "adj", "masculine plural")],
+            "leggere": [
+                ("leggere", "verb", "canonical"),
+                ("leggero", "adj", "feminine form-of plural"),
+                ("leggere", "adj", "feminine plural"),
+            ],
+        }
+        with (
+            patch.object(srt, "subtlex_forms", return_value={}),
+            patch.object(srt.kaikki, "lemmas_for", side_effect=lambda w: forms.get(w, [])),
+        ):
+            self.assertEqual(srt.lemmatise("leggeri"), ("leggero", "adj"))
 
 
 if __name__ == "__main__":
@@ -412,7 +546,7 @@ class EveryListTests(unittest.TestCase):
         self.assertEqual(set(cards), {"vocab:x:0", "vocab:x:0@test"})
         # The plain key stays with the deck the word started in (the film: first priority)…
         self.assertEqual(cards["vocab:x:0"][0], "Italian::Film")
-        self.assertEqual(cards["vocab:x:0@test"][0], "Italian::Test")
+        self.assertEqual(cards["vocab:x:0@test"][0], "Cam's Decks - Italiano Test")
         self.assertEqual(self.c.execute("SELECT key_list FROM lexemes").fetchone()[0], "film")
         # …and keeps both directions you may already study; the other copy follows its list.
         self.assertEqual(cards["vocab:x:0"][1]["Production"], "1")
@@ -425,7 +559,9 @@ class EveryListTests(unittest.TestCase):
         self.cards()
         self.c.execute("DELETE FROM list_items WHERE list_id='test'")
         self.cards()
-        copy = reconcile.AnkiNote(2, "vocab:x:0@test", {}, ["fc::owned"], [20], {"Italian::Test"})
+        copy = reconcile.AnkiNote(
+            2, "vocab:x:0@test", {}, ["fc::owned"], [20], {"Cam's Decks - Italiano Test"}
+        )
         plan = StableKeyTests.plan(self, self.c, [copy])
         self.assertEqual(plan.retire, [copy])
         self.assertEqual(plan.retirement_reasons[2], "No longer in list test")
@@ -524,7 +660,16 @@ class SiblingTests(unittest.TestCase):
             }
 
         default = config(1, "Default")
-        saved, decks = {}, {"Default": 1, "ZCam's Decks - Old": 1, "Italian": 1, "Italian::CILS::A1": 1}
+        saved, decks = (
+            {},
+            {
+                "Default": 1,
+                "ZCam's Decks - Old": 1,
+                "ZCam's Decks - Old::Cam's Decks - Italiano Fluent Forever 625 Words": 1,
+                "Cam's Decks - Italiano Numeri": 1,
+                "Cam's Decks - Italiano CILS A1": 1,
+            },
+        )
         presets = {1: default}
 
         def anki(action, **kw):
@@ -553,11 +698,19 @@ class SiblingTests(unittest.TestCase):
             reconcile._spaced.clear()
             self.assertEqual(reconcile.space_siblings("User 1"), 0)  # nothing left to change
         self.assertEqual(
-            (decks["Italian"], decks["Italian::CILS::A1"], decks["ZCam's Decks - Old"]), (2, 2, 1)
+            (
+                decks["Cam's Decks - Italiano Numeri"],
+                decks["Cam's Decks - Italiano CILS A1"],
+                decks["ZCam's Decks - Old"],
+                decks["ZCam's Decks - Old::Cam's Decks - Italiano Fluent Forever 625 Words"],
+            ),
+            (2, 2, 1, 1),
         )
         self.assertEqual(list(saved), [2])  # Default (shared with ZCam's Decks - Old) is never saved
         ours = presets[2]
         self.assertTrue(ours["new"]["bury"] and ours["rev"]["bury"] and ours["buryInterdayLearning"])
+        # No leeches: never suspended for failing, whatever the lapse count.
+        self.assertEqual((ours["lapse"]["leechFails"], ours["lapse"]["leechAction"]), (9999, 1))
         self.assertEqual((ours["name"], ours["new"]["perDay"]), ("Italian flashcards", 10))
         self.assertFalse(presets[1]["new"]["bury"])
 
@@ -569,6 +722,7 @@ class CognateTests(unittest.TestCase):
             ("n", "nazione", "nation"),
             ("s", "stazione", "station"),
             ("x", "sale", "salt"),  # close, but "salt" doesn't end in -al
+            ("l", "lista", "list"),  # not lis- + -ista
         ):
             lexeme(c, lid=lid, lemma=lemma)
             overrides.save_senses(c, lid, [{"prompt": prompt}], "claude:test")
@@ -583,6 +737,20 @@ class CognateTests(unittest.TestCase):
         self.assertIn("-zione = -tion", nation["Details"])  # the rule is on the back
         self.assertEqual((nation["Production"], nation["Recognition"]), ("1", ""))
         self.assertIn("like la stazione", nation["Details"])
+
+    def test_words_spelled_the_same_keep_their_own_corrected_facts(self):
+        c = database(self)
+        lexeme(c, lid="us", lemma="ci", pos="pron")
+        lexeme(c, lid="there", lemma="ci", pos="adv")
+        for lid, text in (("us", "Fact about us."), ("there", "")):
+            overrides.set_override(c, lid, "fact", {"kind": "usage", "text": text}, author="audit")
+        overrides.apply(c)
+        c.commit()
+        own = overrides.own_facts(c)
+        self.assertEqual((own["us"]["fact"], own["us"]["checked"]), ("Fact about us.", "keep"))
+        self.assertEqual(own["there"]["checked"], "drop")  # taken off: the other's isn't shown
+        self.assertEqual(card_audit.word_context(c, "us")["fact"], "Fact about us.")
+        self.assertNotIn("fact", card_audit.word_context(c, "there"))
 
     def test_old_per_rule_cards_leave_anki(self):
         c = database(self)
@@ -668,7 +836,8 @@ class CueCheckTests(unittest.TestCase):
     def test_prompts_that_give_the_italian_away_are_rewritten_on_the_card(self):
         from flashcards.italian import gives_away
 
-        self.assertTrue(gives_away("priority (precedence; right of way)", "precedenza"))
+        self.assertTrue(gives_away("priority", "precedenza", "precedence; right of way"))
+        self.assertFalse(gives_away("licence, permit", "licenza"))  # the most natural English stays
         self.assertFalse(gives_away("nation", "nazione"))  # the only natural English stays
         c = database(self)
         lexeme(c, lemma="precedenza")
@@ -687,7 +856,7 @@ class CueCheckTests(unittest.TestCase):
         ):
             queue.plan(c)
         job = c.execute("SELECT * FROM ai_jobs WHERE kind='cue_check'").fetchone()
-        answer = {"cues": [{"id": "x", "english": "priority", "hint": "right of way"}]}
+        answer = {"cues": [{"id": "x", "english": "first place", "hint": "right of way"}]}
         queue._run_text_batch(
             SimpleNamespace(run=lambda *a, **kw: answer), "cue_check", [job], c, threading.Lock()
         )

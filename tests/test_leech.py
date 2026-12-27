@@ -53,6 +53,9 @@ class LeechTests(unittest.TestCase):
         patcher = patch.object(leech, "connect", lambda: sqlite3.connect(self.path))
         patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch.object(leech, "_back_up")
+        self.backed_up = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def released(self):
         with sqlite3.connect(self.path) as conn:
@@ -70,6 +73,7 @@ class LeechTests(unittest.TestCase):
         self.assertEqual(anki.tagged, set())
         self.assertEqual(anki.suspended, {99})  # not a leech: left alone
         self.assertEqual(self.released(), {11, 12, 13})
+        self.backed_up.assert_called_once()
 
     def test_dry_run_changes_nothing(self):
         anki = FakeAnki()
@@ -77,6 +81,7 @@ class LeechTests(unittest.TestCase):
             self.quietly(leech.release, dry_run=True)
         self.assertEqual((anki.tagged, anki.suspended), ({1, 2}, {11, 13, 99}))
         self.assertNotIn("unsuspend", anki.calls)
+        self.backed_up.assert_not_called()
         self.assertEqual(self.released(), set())
 
     def test_released_card_is_judged_only_on_new_failures(self):

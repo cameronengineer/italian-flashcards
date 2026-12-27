@@ -2,9 +2,12 @@
 
 import html
 import re
+from .tasks import AUDIT_RULES_VERSION
 from .util import md5_hex
 from .settings import settings
 
+#: The fields a card's review covers. Caution isn't one: one new word can change the
+#: warning boxes of many cards, so warnings are checked apart (card_audit.check_warnings).
 AUDITED = (
     "Italian",
     "English",
@@ -29,6 +32,16 @@ def note_hash(fields):
     return md5_hex("\x1f".join(text(fields.get(f, "")) for f in AUDITED) + "\x1f" + fields.get("Image", ""))
 
 
+def audit_outcome(conn, fields) -> str | None:
+    """How the audit's review of this very content ended (``audit_reviews.outcome``);
+    None if it has none under the current rules."""
+    row = conn.execute(
+        "SELECT outcome FROM audit_reviews WHERE card_hash=? AND rules=?",
+        (note_hash(fields), AUDIT_RULES_VERSION),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def reasons(conn, key, lexeme_id, fields):
     from .semantics import note_hold
 
@@ -43,12 +56,8 @@ def reasons(conn, key, lexeme_id, fields):
             result.append("missing root")
         elif lx[0] != "ready" and lx[1] not in {"num", "letter"}:
             result.append("awaiting verification")
-    if settings.audit.block_failures:
-        a = conn.execute(
-            "SELECT card_hash,verdict FROM audits WHERE natural_key=? AND direction='note'", (key,)
-        ).fetchone()
-        if a and a[0] == note_hash(fields) and a[1] == "fail":
-            result.append("failed audit")
+    if settings.audit.block_failures and audit_outcome(conn, fields) == "unresolved":
+        result.append("failed audit")
     return result
 
 

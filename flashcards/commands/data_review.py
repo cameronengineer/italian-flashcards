@@ -163,7 +163,6 @@ def report(conn, *, check_media=True):
         "Active meanings do not identify the dictionary sense/source observation supporting them",
     )
 
-    audits = {r["natural_key"]: r for r in conn.execute("SELECT * FROM audits WHERE direction='note'")}
     counts = Counter()
     blocks = Counter()
     media = set()
@@ -193,8 +192,7 @@ def report(conn, *, check_media=True):
             directions[direction] += bool(fields.get(direction))
         if not fields.get("Audio"):
             no_audio.append(row["key"])
-        audited = audits.get(row["key"])
-        if not audited or audited["card_hash"] != quality.note_hash(fields):
+        if row["lexeme_id"] and not quality.audit_outcome(conn, fields):
             unaudited.append(row["key"])
         if fields.get("Production"):
             # Compare visible text cues. Images may distinguish the cards, so
@@ -222,7 +220,7 @@ def report(conn, *, check_media=True):
         # Audits only hold cards back when [audit] block_failures is on.
         "warning" if settings.audit.block_failures else "info",
         len(unaudited),
-        "Ready means publishable; these notes have no matching independent note audit",
+        "Ready means publishable; `./run.sh audit` has not reviewed these notes as they read now",
         unaudited,
     )
     finding(

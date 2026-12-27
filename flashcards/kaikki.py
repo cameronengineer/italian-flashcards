@@ -33,7 +33,7 @@ from contextlib import closing
 from functools import lru_cache
 from typing import Iterator
 
-from .italian import normalise_spelling, plain
+from .italian import normalise_spelling, plain, plain_infinitives, with_clitics
 from .paths import DATA_DIR
 
 KAIKKI_URL = "https://kaikki.org/dictionary/Italian/kaikki.org-dictionary-Italian.jsonl"
@@ -341,6 +341,11 @@ def gender(entry: dict) -> str | None:
     return "both" if len(genders) == 2 else next(iter(genders), None)
 
 
+def plural_only(entry: dict) -> bool:
+    """Whether the headword is itself a plural: jeans m pl, nozze f pl."""
+    return bool(re.search(r"\b[mf] pl\b", " ".join(entry.get("head", [])).split("(", 1)[0]))
+
+
 def noun_forms(entry):
     singular = gender(entry)
     result = [{"form": entry["word"], "number": "singular", "gender": singular}]
@@ -372,19 +377,35 @@ def plural(entry: dict) -> str | None:
     return None
 
 
+#: Tags of an adjective's ordinary forms; a form with any other tag is a variant
+#: (superlative, archaic, misspelling …).
+_ADJ_FORM_TAGS = {"masculine", "feminine", "singular", "plural", "error-unrecognized-form"}
+
+
 def adjective_forms(entry: dict) -> dict[str, str]:
     """{'ms': bello, 'fs': bella, 'mp': belli, 'fp': belle} where known."""
-    out = {"ms": normalise_spelling(entry["word"])}
+    word = normalise_spelling(entry["word"])
+    out = {"ms": word}
     for f in entry.get("forms", []):
         tags = set(f["tags"])
-        key = ("f" if "feminine" in tags else "m" if "masculine" in tags else "") + (
-            "p" if "plural" in tags else "s" if "singular" in tags else ""
-        )
-        if key in ("fs", "mp", "fp") and key not in out:
-            out[key] = normalise_spelling(f["form"])
-        elif key == "p" and "mp" not in out:  # invariable-gender plural (grande → grandi)
-            out["mp"] = out["fp"] = normalise_spelling(f["form"])
+        gender = "f" if "feminine" in tags else "m" if "masculine" in tags else ""
+        number = "p" if "plural" in tags else "s"  # Wiktionary tags nuova only "feminine"
+        form = normalise_spelling(f["form"])
+        if not tags or not tags <= _ADJ_FORM_TAGS:
+            continue
+        if gender:
+            out.setdefault(gender + number, form)
+        elif number == "p" and "mp" not in out:  # one form for both genders (importante → importanti)
+            out.update(fs=out.get("fs", word), mp=form, fp=form)
+    if "mp" in out and word.endswith("a"):
+        out.setdefault("fs", word)  # comunista, for both
+    if set(out) == {"ms"} and word.endswith("e") and not _invariable(entry):
+        out.update(fs=word, mp=word[:-1] + "i", fp=word[:-1] + "i")  # grande lists no forms
     return out
+
+
+def _invariable(entry: dict) -> bool:
+    return any("invariable" in s.get("tags", []) for s in entry.get("senses", []))
 
 
 def ipa(entry: dict) -> str | None:
@@ -412,6 +433,15 @@ _PERSON_TAGS = {
 }
 
 
+#: Real forms that Wiktionary lists before the everyday one, by verb: skipped, so
+#: the everyday form is taught (eseguo, prevederò, ho riflettuto = pondered).
+_LESS_USED_FORMS = {
+    "eseguire": re.compile(r"eseguisc"),
+    "prevedere": re.compile(r"prevedr"),
+    "riflettere": re.compile(r"rifless"),
+}
+
+
 def verb_info(entry: dict) -> dict:
     """Conjugation table + auxiliary + participles from a verb entry.
 
@@ -432,9 +462,12 @@ def verb_info(entry: dict) -> dict:
         "reflexive": reflexive,
         "forms": {},
     }
+    less_used = _LESS_USED_FORMS.get(word)
     for f in entry.get("forms", []):
         tags = set(f["tags"])
         form = normalise_spelling(f["form"])
+        if less_used and less_used.match(form):
+            continue
         if "auxiliary" in tags:
             aux = plain(form)
             out["auxiliary"] = aux if out["auxiliary"] in (None, aux) else "both"
@@ -481,6 +514,12 @@ def verb_info(entry: dict) -> dict:
             if not person:
                 continue
         out["forms"].setdefault(tense, {}).setdefault(person, form)
+    if not out["forms"]:
+        # "compound of the infinitive dire with ne": conjugated as dire is.
+        for infinitive in plain_infinitives(word):
+            for info in map(verb_info, entries(infinitive, "verb")):
+                if info["forms"]:
+                    return with_clitics(info, infinitive, word)
     return out
 
 

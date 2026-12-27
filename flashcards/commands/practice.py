@@ -9,6 +9,8 @@ Models and defaults come from ``settings.toml`` (``[practice]`` and
 
 from __future__ import annotations
 
+from ..decks import MISTAKES
+
 import random
 
 try:
@@ -186,7 +188,7 @@ def run(
 
 
 def _mine_mistakes(ai: AI, mistakes: list[dict]) -> None:
-    """Turn this session's errors into flashcards (Italian::Mistakes)."""
+    """Turn this session's errors into flashcards (the Mistakes deck)."""
     from contextlib import closing
 
     from ..db import connect, init_schema
@@ -213,6 +215,4 @@ def _mine_mistakes(ai: AI, mistakes: list[dict]) -> None:
             )
         conn.commit()
     if cards:
-        print(
-            f"\n  {len(cards)} mistake card(s) saved — they reach Anki (deck Italian::Mistakes) on the next run."
-        )
+        print(f"\n  {len(cards)} mistake card(s) saved — they reach Anki (deck {MISTAKES}) on the next run.")

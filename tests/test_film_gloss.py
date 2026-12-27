@@ -32,7 +32,61 @@ def film_word(conn, lid, lemma):
     conn.commit()
 
 
+def judge(conn, line, ok=True):
+    conn.execute(
+        "INSERT INTO film_lines(key, italian, ok, reason) VALUES(?,?,?,?)",
+        (lexicon.film_line_key(line), line, int(ok), None if ok else "broken"),
+    )
+
+
 class FilmLineTests(unittest.TestCase):
+    def test_a_line_is_checked_before_it_is_glossed(self):
+        c = database(self)
+        film_word(c, "a", "corsa")
+        kinds = "SELECT kind FROM ai_jobs WHERE kind LIKE 'film%' AND status='pending'"
+        with (
+            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(queue.kaikki, "version", return_value="v"),
+        ):
+            queue.plan(c)
+            self.assertEqual([r[0] for r in c.execute(kinds)], ["film_line"])
+            c.execute("UPDATE ai_jobs SET status='done'")
+            judge(c, LINE)
+            queue.plan(c)
+            self.assertEqual([r[0] for r in c.execute(kinds)], ["film_gloss"])
+
+    def test_a_broken_line_leaves_every_card_and_the_next_one_takes_its_place(self):
+        c = database(self)
+        good = "La corsa è stata bellissima."
+        film_word(c, "a", "corsa")
+        film_word(c, "b", "ottimo")
+        context = {"example": LINE, "example_at": "0:01:00", "more_examples": [[good, "0:02:00"]]}
+        c.execute("UPDATE list_items SET context=? WHERE lexeme_id='a'", (json.dumps(context),))
+        self.assertEqual(lexicon.film_examples(c)["a"]["example"], LINE)
+        judge(c, LINE, ok=False)
+        found = lexicon.film_examples(c)
+        self.assertEqual((found["a"]["example"], found["a"]["example_at"]), (good, "0:02:00"))
+        self.assertNotIn("b", found)
+        self.assertEqual(notes._Builder(c).example_field("a"), "")  # not checked and glossed yet
+
+    def test_a_word_whose_lines_keep_being_rejected_gets_no_example(self):
+        from flashcards import overrides
+
+        c = database(self)
+        film_word(c, "a", "successo")
+        lines = ["Che è successo?", "Ma sai cosa è successo?", "Non è successo niente."]
+        context = {"example": lines[0], "more_examples": [[text, "0:02:00"] for text in lines[1:]]}
+        c.execute("UPDATE list_items SET context=? WHERE lexeme_id='a'", (json.dumps(context),))
+        overrides.set_override(c, "a", "dropped_examples", lines[:1], author="audit")
+        self.assertEqual(lexicon.film_examples(c)["a"]["example"], lines[1])
+        overrides.set_override(c, "a", "dropped_examples", lines[:2], author="audit")
+        self.assertNotIn("a", lexicon.film_examples(c))
+
+    def test_a_broken_verdict_needs_a_reason(self):
+        with self.assertRaises(ValueError):
+            queue._check_film_line({}, {"ok": False, "reason": " "})
+        queue._check_film_line({}, {"ok": True, "reason": ""})
+
     def test_the_line_on_the_card_loses_its_own_quotes(self):
         self.assertEqual(lexicon.film_line(f'  "{LINE}"\n'), LINE)
 
@@ -40,6 +94,7 @@ class FilmLineTests(unittest.TestCase):
         c = database(self)
         film_word(c, "a", "corsa")
         film_word(c, "b", "ottimo")  # same line, different word
+        judge(c, LINE)
         with (
             patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
@@ -112,6 +167,7 @@ class VersionBumpTests(unittest.TestCase):
 
         c = database(self)
         film_word(c, "a", "corsa")
+        judge(c, LINE)
         lexeme(c, "b", lemma="gara")
         for lid in ("a", "b"):  # two words, one English prompt → a hint group
             overrides.save_senses(c, lid, [{"prompt": "race", "hint": "given"}], "claude:test")
@@ -145,3 +201,77 @@ class VersionBumpTests(unittest.TestCase):
                 c.execute("UPDATE ai_jobs SET status='done' WHERE kind='lexeme_enrich'")
                 queue.plan(c)
                 self.assertEqual(pending("disambiguate"), 1)
+
+
+class ExamplesOnlyFilmTests(unittest.TestCase):
+    """A film lends its lines to other decks' cards but has no cards or deck of its own."""
+
+    def setUp(self):
+        from flashcards import overrides
+
+        self.c = database(self)
+        lexeme(self.c, "x", lemma="casa")  # in the Test list and the film
+        lexeme(self.c, "y", lemma="porta")  # only in the film
+        self.c.execute("DELETE FROM list_items WHERE lexeme_id='y'")
+        self.c.execute(
+            "INSERT INTO lists(id,kind,title,deck,settings) VALUES('film','movie','Film','Cam''s Decks - Italiano Movies Film',"
+            '\'{"examples_only": true, "recognition_only": true}\')'
+        )
+        for lid, rank in (("x", 1), ("y", 2)):
+            self.c.execute(
+                "INSERT INTO list_items(list_id,lexeme_id,rank,raw,context) VALUES('film',?,?,?,?)",
+                (lid, rank, lid, json.dumps({"example": LINE, "count": 1})),
+            )
+        self.c.execute("UPDATE lexemes SET in_kaikki=1")
+        overrides.save_senses(self.c, "x", [{"prompt": "house"}], "claude:test")
+        overrides.save_senses(self.c, "y", [{"prompt": "door"}], "claude:test")
+        self.c.commit()
+
+    def build(self):
+        with patch.object(notes, "image_exists", return_value=True):
+            notes.build(self.c)
+        return {r["key"]: r for r in self.c.execute("SELECT * FROM v4_notes WHERE card_type='vocab'")}
+
+    def test_the_film_has_no_cards_but_its_line_shows_on_other_decks(self):
+        self.c.execute(
+            "INSERT INTO film_glosses(key, italian, words) VALUES(?,?,?)",
+            (lexicon.film_line_key(LINE), LINE, json.dumps(WORDS)),
+        )
+        self.c.commit()
+        built = self.build()
+        self.assertEqual(sorted(built), ["vocab:x:0"])
+        self.assertEqual(built["vocab:x:0"]["deck"], "Cam's Decks - Italiano Test")
+        self.assertIn("Grana", json.loads(built["vocab:x:0"]["fields_json"])["Example"])
+        self.assertIn("list::film", built["vocab:x:0"]["tags"].split())
+
+    def test_film_only_words_get_no_ai_work(self):
+        from flashcards.planning import CARD_ROOTS, study_order
+
+        self.assertEqual({r[0] for r in self.c.execute(CARD_ROOTS)}, {"x"})
+        self.assertNotIn("y", study_order(self.c, with_knowledge=False))
+
+    def test_planning_skips_film_only_words_even_ignored_ones(self):
+        # A film-only word Claude had ignored used to crash planning (no study order).
+        self.c.execute("UPDATE lexemes SET ignored='not useful' WHERE id='y'")
+        self.c.commit()
+        with (
+            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(queue.kaikki, "version", return_value="v"),
+            patch.object(queue, "image_exists", return_value=True),
+        ):
+            queue.plan(self.c)
+        subjects = {r[0] for r in self.c.execute("SELECT subject FROM ai_jobs")}
+        self.assertNotIn("y", subjects)
+
+    def test_film_deck_notes_have_a_reason_to_leave_anki(self):
+        from flashcards.reconcile import _StaleReasons
+
+        self.c.execute("UPDATE lexemes SET key_list='film' WHERE id='y'")
+        stale = _StaleReasons(self.c)
+        self.assertIn("examples only", stale.reason("vocab:x:0@film"))
+        self.assertIn("examples only", stale.reason("vocab:y:0"))
+        self.assertIsNone(stale.reason("vocab:x:0@test"))
+        # …and a film-only word keeps no drills: noun phrases, verb forms, cognates.
+        self.assertIn("examples only", stale.reason("nphrase:y:prep-di:singular"))
+        self.assertIn("examples only", stale.reason("form:y:presente:io"))
+        self.assertIsNone(stale.reason("nphrase:x:prep-di:singular"))

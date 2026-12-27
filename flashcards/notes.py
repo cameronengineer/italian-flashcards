@@ -32,22 +32,30 @@ from collections import defaultdict
 from .cards import FACT_TITLES, labels, labels_html
 from .facts import normalise as fact_key
 from .italian import (
+    PERSONS,
+    adjective_forms,
     articulated_phrase,
     cognate,
     conjugation_class,
+    contracted,
     definite_article,
     demonstrative_phrase,
+    gives_away,
     indefinite_article,
+    irregularities,
+    plain_participle,
+    plural_display,
     possessive_phrase,
     with_article,
 )
-from .lexicon import film_examples, film_line_key, image_exists
-from . import overrides, quality, report, semantics
+from .lexicon import film_examples, film_line_key, image_exists, shown_image, tidy_line
+from . import confusables, decks, overrides, quality, report, semantics
 from .db import transaction
 from .ownership import OWNER_TAG
 from .assets import locate, image_for
 from .lists import load_plan
 from .planning import (
+    CARD_ROOTS,
     MODEL_VERBS,
     full_form_verbs,
     known_roots,
@@ -80,10 +88,13 @@ FIELDS = [
     "Production",
     "Source",  # no longer filled or shown; kept so Anki's notetype keeps its fields
     "Key",
+    # Red / orange boxes for Italian that is easy to mix up (confusables.py).
+    # Last, so fields read by position (tools/build_site.py) keep their places.
+    "Caution",
 ]
-DECK_NPHRASES = "Italian::Noun Phrases"
-DECK_COGNATES = "Italian::Cognates"
-DECK_MISTAKES = "Italian::Mistakes"
+DECK_NPHRASES = decks.NOUN_PHRASES
+DECK_COGNATES = decks.COGNATES
+DECK_MISTAKES = decks.MISTAKES
 
 _TYPE_LABEL = {
     "noun": "noun",
@@ -124,7 +135,7 @@ _EN_POSS = {
     "tuo": "your",
     "suo": "his/her",
     "nostro": "our",
-    "vostro": "your (pl.)",
+    "vostro": "y'all's",
     "loro": "their",
 }
 
@@ -160,8 +171,99 @@ def _esc(s: str | None) -> str:
     return html.escape(s or "")
 
 
+def _inflected(lx) -> set[tuple[str, str, str]]:
+    """A word's other common forms, as (form, kind, English), for look-alike checks:
+    an adjective's four forms, a noun's plural, a verb's present tense and past
+    participle (as in ``confusables.Form``: only a plural has its own English)."""
+    info = json.loads(lx["forms_json"] or "{}")
+    out: set = set()
+    if lx["pos"] == "adj":
+        out |= {(info.get(k), "adjective", "") for k in ("ms", "fs", "mp", "fp")}
+    elif lx["pos"] == "noun":
+        english = lx["english_plural"] or semantics.features(lx).get("english_plural") or ""
+        out.add((lx["plural"], "plural", english))
+    elif lx["pos"] == "verb":
+        out |= {(f, "present", "") for f in ((info.get("forms") or {}).get("presente") or {}).values()}
+        if info.get("past_participle"):
+            out.add((info["past_participle"].removesuffix("si"), "participle", ""))
+    return {form for form in out if isinstance(form[0], str) and form[0] and form[0] != lx["lemma"]}
+
+
+#: Words that end like a cognate rule but aren't made by it (lista is list + a,
+#: with no -ist in it; mobile is movable, not "moble").
+_NOT_BY_RULE = {"lista", "mobile"}
+
+#: Plural "you" is always y'all on the cards (the user's choice, not textbook
+#: English): you all speak → y'all speak, your (pl.) → y'all's.
+_YALL = (
+    (re.compile(r"\b([Yy])ours? \((?:pl\.|plural)\)"), r"\1'all's"),
+    (re.compile(r"\b([Yy])ou all\b"), r"\1'all"),
+)
+
+
+def yall(text: str) -> str:
+    """Plural "you" written as y'all."""
+    for pattern, replacement in _YALL:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+_SUBJECT = re.compile(r"(?:he/she/it|he/she|I|you|it|we|they|y'all|one)(?=[ ']|$)")
+#: What each tense's English starts with after the subject; a second rendering
+#: written without it needs it back (they would have liked / wanted).
+_AUXILIARY = {
+    "futuro_semplice": re.compile(r"will"),
+    "condizionale_presente": re.compile(r"would"),
+    "condizionale_passato": re.compile(r"would have"),
+    "presente_progressivo": re.compile(r"am|are|is"),
+}
+_HAS_AUXILIARY = re.compile(
+    r"(?:will|would|could|should|might|must|can|have|has|had|am|are|is|was|were|used|going)\b"
+)
+#: The ways Claude has marked a command to several people, and to one.
+_TO_ALL = re.compile(r"\s*\((?:y'all|you all|to several people)\)|,\s*(?:all of you|y'all)(?=\s*!)", re.I)
+_TO_ONE = re.compile(r"\s*\((?:you|to one person)\)$")
+
+
+def form_prompt(english: str, tense: str, person: str) -> str:
+    """A verb form's English in one style, whoever wrote it: both renderings name
+    their subject (they used to run / they were running), and a command to
+    several people ends in (y'all)."""
+    english = yall(english)
+    if not english:
+        return ""
+    if tense == "imperativo":
+        if person == "voi":
+            english = _TO_ALL.sub("", english)
+            english = re.sub(r"^Y'all, (\w)", lambda m: m[1].upper(), english)
+            return f"{english} (y'all)"
+        return _TO_ONE.sub("", english) if person == "tu" else english
+    parts = english.split(" / ")
+    subject = _SUBJECT.match(parts[0])
+    if not subject:
+        return english
+    start = subject[0]
+    said = _AUXILIARY[tense].match(parts[0], subject.end() + 1) if tense in _AUXILIARY else None
+
+    def whole(part):
+        if _SUBJECT.match(part):
+            return part
+        return f"{start} {part}" if not said or _HAS_AUXILIARY.match(part) else f"{start} {said[0]} {part}"
+
+    return " / ".join(whole(p) for p in parts)
+
+
 def _first_alt(prompt: str) -> str:
-    return prompt.split(",")[0].split(";")[0].split("(")[0].strip()
+    return " ".join(re.sub(r"\([^)]*\)", "", prompt).split(",")[0].split(";")[0].split("(")[0].split())
+
+
+#: Written with a vowel but said with a consonant (a university, a euro), and the reverse (an hour).
+_A = re.compile(r"(?:uni(?![nmd])|us[aeiu]|eu|ut[ei]|ur[aio]|one\b|once\b)", re.I)
+_AN = re.compile(r"[aeiou]|hour|honest|honou?r|heir", re.I)
+
+
+def _with_a(english: str) -> str:
+    return f"{'an' if _AN.match(english) and not _A.match(english) else 'a'} {english}"
 
 
 class _Builder:
@@ -178,8 +280,15 @@ class _Builder:
         self.priority = self.plan.list_order()
         self.membership: dict[str, list[str]] = defaultdict(list)
         self.rank: dict[tuple[str, str], int] = {}
+        #: Lists whose words get no cards of their own (``examples_only``: the
+        #: films lend their lines to other decks' cards).
+        examples_only = {lid for lid, s in self.list_settings.items() if s.get("examples_only")}
+        #: every list a word is in, for its list:: tags (membership: the card lists)
+        self.all_lists: dict[str, list[str]] = defaultdict(list)
         for r in conn.execute("SELECT list_id, lexeme_id, rank FROM list_items"):
-            self.membership[r["lexeme_id"]].append(r["list_id"])
+            self.all_lists[r["lexeme_id"]].append(r["list_id"])
+            if r["list_id"] not in examples_only:
+                self.membership[r["lexeme_id"]].append(r["list_id"])
             self.rank[(r["lexeme_id"], r["list_id"])] = r["rank"]
         #: lexeme id → the list whose copy of the word keeps the plain note key
         #: (newly fixed by this build; ``build`` stores them).
@@ -195,8 +304,12 @@ class _Builder:
                 (settings.facts.min_confidence,),
             )
         }
+        self.own_facts = overrides.own_facts(conn)
         self.mnemonics = {r["key"]: r["mnemonic"] for r in conn.execute("SELECT * FROM mnemonics")}
         self.cues = {r["lexeme_id"]: r for r in conn.execute("SELECT * FROM cue_fixes")}
+        #: Cards that still share a front (``same_english``), as (notes, ids of the
+        #: words that need a hint).
+        self.ambiguous: list[tuple[list[dict], list[str]]] = []
 
     # ── helpers ───────────────────────────────────────────────────────────
     def home_list(self, lexeme_id: str) -> str:
@@ -210,6 +323,13 @@ class _Builder:
             for l in self.membership.get(lexeme_id, [])
         )
 
+    def deck_for(self, list_id: str, pos: str) -> str:
+        """The deck a word's copy in a list goes to: the list's deck, unless the list's
+        ``decks_by_pos`` sends that part of speech elsewhere (the frequency list:
+        nouns to Sostantivi, verbs to Verbi Infinito, adjectives to Aggettivi)."""
+        by_pos = self.list_settings.get(list_id, {}).get("decks_by_pos") or {}
+        return by_pos.get(pos) or self.lists[list_id]["deck"]
+
     def facts_on(self, lexeme_id: str) -> bool:
         return settings.facts.enabled and any(
             self.list_settings.get(l, {}).get("facts", True) for l in self.membership.get(lexeme_id, [])
@@ -220,11 +340,14 @@ class _Builder:
         return t or _TYPE_LABEL.get(lx["pos"], lx["pos"])
 
     def cue(self, lexeme_id: str, prompt: str, hint: str | None) -> tuple[str, str | None]:
-        """(English, hint) for the card: Claude's version without look-alikes of the
-        Italian (``cue_check``) while it still matches the word's prompt and hint."""
+        """(English, hint) for the card: Claude's hint without look-alikes of the
+        Italian (``cue_check``) while it still matches the word's prompt and hint.
+        The English is never replaced: it is the most natural translation."""
         fix = self.cues.get(lexeme_id)
         if fix and fix["prompt"] == prompt and fix["source_hint"] == (hint or ""):
-            return fix["english"], fix["hint"]
+            lemma = self.conn.execute("SELECT lemma FROM lexemes WHERE id=?", (lexeme_id,)).fetchone()[0]
+            if gives_away(prompt, lemma, hint or ""):
+                return prompt, fix["hint"]
         return prompt, hint
 
     def shown(self, lx, english: str) -> tuple[str, str]:
@@ -265,6 +388,10 @@ class _Builder:
         blocked: str | None = None,
         audio_text: str | None = None,
     ):
+        for name in ("English", "Hint"):
+            plain = html.unescape(fields.get(name) or "")
+            if yall(plain) != plain:
+                fields[name] = _esc(yall(plain))
         if self.mnemonics.get(key):
             fields["Note"] = (
                 (fields.get("Note") or "")
@@ -281,6 +408,7 @@ class _Builder:
             for l in self.membership.get(lexeme_id, [])
         ]
         required = "required" in policies or (not policies and settings.images.required)
+        image_key = shown_image(self.conn, image_key)
         fields["Image"] = "" if policies and all(p == "disabled" for p in policies) else _img(image_key)
         fields["Recognition"] = "1" if recognition else ""
         fields["Production"] = "1" if production else ""
@@ -289,25 +417,34 @@ class _Builder:
             reasons.append(blocked)
         if required and not image_exists(image_key):
             reasons.append("image")
-        reasons.extend(quality.reasons(self.conn, key, lexeme_id, fields))
+        note = {
+            "key": key,
+            "lexeme_id": lexeme_id,
+            "card_type": card_type,
+            "deck": deck,
+            "fields": fields,
+            "tags": sorted(set(tags) | {OWNER_TAG}),
+            "sort": sort,
+            "known": lexeme_id in self.known,
+            "waiting_for": reasons,
+            "audio_text": audio_text,
+        }
+        self.settle(note)
+        self.notes.append(note)
+
+    def settle(self, note: dict) -> None:
+        """Whether a note is ready, or what holds it back. Asked again when its text
+        changes after ``add``: an audit's verdict is about one exact text."""
+        fields = note["fields"]
+        reasons = [
+            *note["waiting_for"],
+            *quality.reasons(self.conn, note["key"], note["lexeme_id"], fields),
+        ]
         reasons = list(dict.fromkeys(reasons))
-        if not (recognition or production):
+        if not (fields["Recognition"] or fields["Production"]):
             reasons.append("no card direction")
-        self.notes.append(
-            {
-                "key": key,
-                "lexeme_id": lexeme_id,
-                "card_type": card_type,
-                "deck": deck,
-                "fields": fields,
-                "tags": sorted(set(tags) | {OWNER_TAG}),
-                "sort": sort,
-                "known": lexeme_id in self.known,
-                "ready": not reasons,
-                "blocked_by": ",".join(reasons) or None,
-                "audio_text": audio_text,
-            }
-        )
+        note["ready"] = not reasons
+        note["blocked_by"] = ",".join(reasons) or None
 
     def fact_fields(self, lx, list_id: str | None = None) -> dict:
         on = (
@@ -317,7 +454,7 @@ class _Builder:
         )
         if not on:
             return {}
-        f = self.facts.get(fact_key(lx["lemma"]))
+        f = self.own_facts.get(lx["id"]) or self.facts.get(fact_key(lx["lemma"]))
         if not f or f["checked"] == "drop":  # Claude's fact check found it wrong or useless
             return {}
         text = f["checked_text"] if f["checked"] == "fix" and f["checked_text"] else f["fact"]
@@ -330,17 +467,18 @@ class _Builder:
         title = self.lists.get(ctx["list"])
         where = f"{title['title']}, {ctx.get('example_at', '')}" if title else ""
         words = self.glosses.get(film_line_key(ctx["example"]))
-        literal = (
-            f'<br><span class="literal">word for word: {_esc(" ".join(w["en"] for w in words))}</span>'
-            if words
-            else ""
+        if not words:  # not checked and glossed yet
+            return ""
+        gloss = _esc(tidy_line(" ".join(w["en"] for w in words)))
+        literal = f'<br><span class="literal">word for word: {gloss}</span>'
+        return (
+            f'<i>“{_esc(tidy_line(ctx["example"]))}”</i>{literal}<br><span class="src">— {_esc(where)}</span>'
         )
-        return f'<i>“{_esc(ctx["example"])}”</i>{literal}<br><span class="src">— {_esc(where)}</span>'
 
     # ── card types ────────────────────────────────────────────────────────
     def vocab_and_phrases(self):
         rows = self.conn.execute(
-            "SELECT * FROM lexemes WHERE id IN (SELECT lexeme_id FROM list_items) AND ignored IS NULL"
+            f"SELECT * FROM lexemes WHERE id IN ({CARD_ROOTS}) AND ignored IS NULL"
         ).fetchall()
         senses = defaultdict(list)
         for s in self.conn.execute("SELECT * FROM senses WHERE active=1 ORDER BY lexeme_id, idx"):
@@ -355,13 +493,14 @@ class _Builder:
             key_list = lx["key_list"]
             if not key_list:
                 key_list = self.key_lists[lx["id"]] = self.home_list(lx["id"])
-            tags = [f"list::{l}" for l in self.membership[lx["id"]]] + [f"pos::{lx['pos']}"]
+            tags = [f"list::{l}" for l in self.all_lists[lx["id"]]] + [f"pos::{lx['pos']}"]
             if lx["cognate_rule"]:
                 tags.append("cognate")
             # deterministic roots (numbers, letters) need no AI sense
             if lx["pos"] in ("num", "letter"):
                 hint_row = self.conn.execute(
-                    "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL", (lx["id"],)
+                    "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL ORDER BY rowid",
+                    (lx["id"],),
                 ).fetchone()
                 english = (hint_row[0] if hint_row else lx["lemma"]).split(" / ")[0]
                 sense_rows = [{"prompt": english, "hint": None, "register": None, "note": None, "also": None}]
@@ -375,7 +514,10 @@ class _Builder:
             card_type = "phrase" if lx["pos"] == "phrase" else "vocab"
             s = sense_rows[0]
             details, forms = self._details(lx)
-            note = " · ".join(x for x in (s["note"], f"also: {s['also']}" if s["also"] else None) if x)
+            # Not when the note says it already (Synonym: nulla. · also: nulla).
+            said = s["also"] and s["also"].casefold() in (s["note"] or "").casefold()
+            also = f"also: {s['also']}" if s["also"] and not said else None
+            note = " · ".join(x for x in (s["note"], also) if x)
             prompt, hint = (
                 self.cue(lx["id"], s["prompt"], s["hint"])
                 if lx["pos"] != "phrase"
@@ -397,7 +539,7 @@ class _Builder:
                     key=f"{card_type}:{lx['id']}:0" + ("" if plain else f"@{list_id}"),
                     lexeme_id=lx["id"],
                     card_type=card_type,
-                    deck=self.lists[list_id]["deck"],
+                    deck=self.deck_for(list_id, lx["pos"]),
                     fields={
                         "Italian": _esc(italian),
                         "English": _esc(english),
@@ -425,6 +567,103 @@ class _Builder:
                     audio_text=_spoken(italian),
                 )
 
+    def caution_boxes(self):
+        """Red / orange boxes on word cards whose Italian is easy to mix up with
+        another word's (``confusables``). Every copy of a word gets the same box."""
+        word_notes = [n for n in self.notes if n["card_type"] in ("vocab", "phrase") and n["lexeme_id"]]
+        ids = {n["lexeme_id"] for n in word_notes}
+        info, forms = {}, []
+        for lx in self.conn.execute(
+            "SELECT id, lemma, pos, plural, english_plural, forms_json, etymology, (SELECT features FROM senses "
+            "WHERE lexeme_id=lexemes.id AND active=1 ORDER BY idx LIMIT 1) AS features "
+            "FROM lexemes WHERE ignored IS NULL"
+        ):
+            if lx["id"] in ids:
+                info[lx["id"]] = (lx["pos"], lx["etymology"] or "")
+                forms += [confusables.Form(f, lx["id"], *rest) for f, *rest in sorted(_inflected(lx))]
+        words: dict[str, confusables.Word] = {}
+        for n in word_notes:
+            pos, etymology = info.get(n["lexeme_id"], ("", ""))
+            words.setdefault(
+                n["lexeme_id"],
+                confusables.Word(
+                    n["lexeme_id"],
+                    quality.text(n["fields"]["Italian"]),
+                    quality.text(n["fields"]["English"]),
+                    pos,
+                    etymology,
+                ),
+            )
+        found = overrides.kept_warnings(self.conn, confusables.find(list(words.values()), forms))
+        for n in word_notes:
+            if n["lexeme_id"] in found:
+                n["fields"]["Caution"] = confusables.box_html(found[n["lexeme_id"]])
+
+    def same_english(self):
+        """Tell apart English → Italian cards that ask the same thing but want
+        different Italian: "I know" gets the hint "a fact" (so) or "a person, place"
+        (conosco), and a card whose word accepts the other one says so on the back
+        ("also: quell'auto"). Word cards show their hint and "also" already.
+
+        Every such card counts, ready or not, so a hint doesn't come and go with
+        another card's image. What stays ambiguous is kept in ``self.ambiguous``
+        until the words have hints that differ."""
+        fronts = defaultdict(list)
+        for n in self.notes:
+            f = {k: quality.text(v) for k, v in n["fields"].items() if k in ("English", "Hint", "Labels")}
+            if n["fields"]["Production"] and n["lexeme_id"] and f["English"]:
+                fronts[confusables.front(f["English"], f["Hint"], f["Labels"])].append(n)
+        words = {
+            front: [(n["lexeme_id"], n["fields"]["Italian"]) for n in notes]
+            for front, notes in fronts.items()
+        }
+        others = confusables.same_question(words)
+        for front, notes in fronts.items():
+            asked = notes + [n for other in sorted(others[front], key=str) for n in fronts[other]]
+            if len({n["fields"]["Italian"] for n in asked}) < 2:
+                continue
+            answers = {n["lexeme_id"]: self._answer(n) for n in reversed(asked)}  # this front's own go first
+            hints, also, left = confusables.tell_apart(list(answers.values()))
+            left = [lid for lid in left if any(n["lexeme_id"] == lid for n in notes)]
+            for n in notes:
+                lid, fields = n["lexeme_id"], n["fields"]
+                if n["card_type"] in ("vocab", "phrase") or not (hints.get(lid) or also.get(lid)):
+                    continue
+                if hints.get(lid):
+                    if fields["Hint"] == "formal":  # the formal you (Lei), not a formal word
+                        fields["Hint"] = "formal you"
+                    fields["Hint"] = " · ".join(x for x in (fields["Hint"], _esc(yall(hints[lid]))) if x)
+                if also.get(lid):
+                    line = _esc("also: " + ", ".join(also[lid]))
+                    fields["Note"] = "<br>".join(x for x in (line, fields["Note"]) if x)
+                self.settle(n)
+            if left:
+                self.ambiguous.append((notes, left))
+
+    def _answer(self, note: dict) -> confusables.Answer:
+        """A card and the short cues stored for its word, best first: the word's hint,
+        what its English has in brackets, how formal it is, and for a cognate its part
+        of speech (the only card whose pill doesn't show it)."""
+        lx = self.conn.execute("SELECT * FROM lexemes WHERE id=?", (note["lexeme_id"],)).fetchone()
+        sense = semantics.primary(self.conn, lx["id"])
+        prompt, stored = (sense["prompt"], sense["hint"]) if sense else ("", None)
+        fix = self.cues.get(lx["id"])
+        if not stored and fix and fix["prompt"] == prompt and not fix["source_hint"]:
+            stored = fix["hint"]
+        else:
+            stored = self.cue(lx["id"], prompt, stored)[1]
+        # "formal word", as "formal" alone on a verb form means the formal you (Lei).
+        register = f"{sense['register']} word" if sense and sense["register"] else ""
+        kind = _TYPE_LABEL.get(lx["pos"], "") if note["card_type"] == "cognate" else ""
+        return confusables.Answer(
+            lx["id"],
+            quality.text(note["fields"]["Italian"]),
+            lx["lemma"],
+            prompt,
+            tuple(h for h in (stored, confusables.bracketed(prompt), register, kind) if h),
+            (sense["also"] if sense else "") or "",
+        )
+
     def _details(self, lx) -> tuple[str, str]:
         if lx["pos"] == "noun":
             parts = [_GENDER.get(lx["gender"] or "")]
@@ -435,30 +674,45 @@ class _Builder:
                 return f"{_GENDER.get(gender or '', '')} plural".strip(), ""
             if lx["card_number"] == "singular":  # no plural taught
                 return " · ".join(p for p in parts if p), ""
+            if not variant and lx["plural"] and sense:
+                # No English plural (la poesia = poetry), or a noun for men and women:
+                # i/le clienti, i turisti / le turiste; one in -o is the men's (gli indios).
+                variant = semantics.phrase_variant(lx, sense, plural=True)
+                if variant and lx["gender"] == "both" and not lx["lemma"].endswith("o"):
+                    variant = (semantics.features(sense).get("plural") or lx["plural"], "both", "")
             if variant:
                 word, gender, _english = variant
-                parts.append("plural: " + with_article(definite_article(word, gender, True), word))
+                if lx["gender"] == "both" and lx["lemma"].endswith("a") and re.fullmatch(r"\S+i", word):
+                    word, gender = f"{word} / {word[:-1]}e", "both"  # i colleghi / le colleghe
+                parts.append("plural: " + plural_display(word, gender))
             return " · ".join(p for p in parts if p), ""
-        if lx["pos"] == "adj" and lx["forms_json"]:
-            f = json.loads(lx["forms_json"])
+        if lx["pos"] == "adj":
+            f = json.loads(lx["forms_json"] or "{}") or adjective_forms(lx["lemma"])
             forms = [f.get(k) for k in ("ms", "fs", "mp", "fp")]
             return "", " · ".join(dict.fromkeys(x for x in forms if x))
         if lx["pos"] == "verb" and lx["forms_json"]:
             info = json.loads(lx["forms_json"])
-            aux = info.get("auxiliary")
-            aux = "avere / essere" if aux == "both" else aux
+            sense = semantics.primary(self.conn, lx["id"])
+            aux = semantics.auxiliary_label(lx, sense)
+            memorise = irregularities(lx["lemma"], info)
             parts = [
                 f"auxiliary: {aux}" if aux else None,
-                f"past participle: {info['past_participle'].removesuffix('si')}"
-                if info.get("past_participle")
+                f"past participle: {plain_participle(info['past_participle'], lx['lemma'])}"
+                if (info.get("past_participle") or "").strip("-—")
                 else None,
-                "irregular" if info.get("irregular") else None,
+                *memorise,
                 "reflexive" if info.get("reflexive") else None,
             ]
             pres = info.get("forms", {}).get("presente", {})
-            forms = " · ".join(pres[p] for p in ("io", "tu", "lui_lei", "noi", "voi", "loro") if p in pres)
+            # Only the persons the meaning has: avviene, avvengono.
+            persons = semantics.usage(lx, sense).get("persons")
+            forms = " · ".join(
+                contracted(lx["lemma"], pres[p])
+                for p in PERSONS
+                if pres.get(p, "").strip("-—") and semantics.person_allowed(persons, p)
+            )
             return " · ".join(p for p in parts if p), (
-                f"presente: {forms}" if info.get("irregular") and forms else ""
+                f"presente: {forms}" if forms and {"irregular", "-isc- verb"} & set(memorise) else ""
             )
         return "", ""
 
@@ -496,7 +750,7 @@ class _Builder:
                     key = f"form:{vid}:{tense}:{person}{semantics.form_suffix(sense)}"
                     if form_output_reason(key, publication):
                         continue
-                    english = prompts[vid].get((tense, person), "")
+                    english = form_prompt(prompts[vid].get((tense, person), ""), tense, person)
                     if (tense, person) in exclusions or semantics.exclusion(lx, sense, tense, person):
                         continue  # only explicit exclusions or curated meaning restrictions
                     details = f"{lx['lemma']} — {meanings.get(vid, '')}".rstrip(" —")
@@ -529,43 +783,54 @@ class _Builder:
     def noun_phrase_notes(self):
         if not self.plan.cards.noun_phrases:
             return
+        corrected = overrides.phrase_changes(self.conn, "form_prompts")
+        dropped = overrides.phrase_changes(self.conn, "form_drops")
         for lx in self.conn.execute(
             """SELECT l.*, s.prompt FROM lexemes l JOIN senses s ON s.lexeme_id = l.id AND s.active=1 AND s.idx = (SELECT min(s2.idx) FROM senses s2 WHERE s2.lexeme_id=l.id AND s2.active=1)
                WHERE l.pos = 'noun' AND l.status = 'ready' AND l.ignored IS NULL
-                 AND l.id IN (SELECT lexeme_id FROM list_items)"""
+                 AND l.id IN ("""
+            + CARD_ROOTS
+            + ")"
         ):
             word = lx["lemma"]
+            if lx["display"] == word:  # months take no article: ad aprile, not all'aprile
+                continue
             sense = semantics.primary(self.conn, lx["id"])
-            singular = semantics.noun_variant(lx, sense)
-            plural_variant = semantics.noun_variant(lx, sense, plural=True)
+            singular = semantics.phrase_variant(lx, sense)
+            plural_variant = semantics.phrase_variant(lx, sense, plural=True)
             if not singular or singular[1] not in {"masculine", "feminine"}:
                 continue
-            en = _first_alt(lx["prompt"])
-            en_pl = lx["english_plural"] or ""
             # Drill only the form the word is used in (Claude's noun_number answer).
-            if lx["card_number"] == "plural":
+            number_used = lx["card_number"]
+            shown_plural = lx["display"].startswith(("le ", "i ", "gli "))
+            if shown_plural and plural_variant and plural_variant[2] == singular[2]:
+                number_used = "plural"  # le mura; but un alimentari is fine
+            if number_used == "plural":
                 if not plural_variant:
                     continue
                 english = lx["card_english"] or plural_variant[2]
                 variants = [("plural", plural_variant[0], plural_variant[1], english)]
-            elif lx["card_number"] == "singular":
+            elif number_used == "singular" or not plural_variant:
                 variants = [("singular", *singular)]
-            elif not plural_variant or not en_pl or en_pl.casefold() == en.casefold():
-                continue  # mechanical count-noun drills need usable number data
             else:
                 variants = [("singular", *singular), ("plural", *plural_variant)]
             idx = int(hashlib.md5(word.encode()).hexdigest()[:8], 16) % len(_PHRASE_FAMILIES)
             family, arg = _PHRASE_FAMILIES[idx]
+            kind = f"{family}-{arg}".lower()
             for number, form, g, english in variants:
-                english = _first_alt(english)
+                if (lx["id"], kind, number) in dropped:
+                    continue
+                english = re.sub(r"^(?:the|an?) ", "", _first_alt(english))  # i saldi = the sales
                 plural = number == "plural"
+                if not plural and lx["display"].split("'")[-1].split()[-1][:1].isupper():
+                    form = form[:1].upper() + form[1:]  # la mia Pasqua; but Dio, gli dei
                 if family == "indefinite":
                     if plural:
                         it = articulated_phrase("di", form, g, True)  # dei/degli/delle = some
                         eng = f"some {english}"
                     else:
                         it = with_article(indefinite_article(form, g), form)
-                        eng = f"{'an' if english[:1].lower() in 'aeiou' else 'a'} {english}"
+                        eng = _with_a(english)
                 elif family == "prep":
                     it = articulated_phrase(arg, form, g, plural)
                     eng = f"{_EN_PREP[arg]} {english}"
@@ -575,6 +840,12 @@ class _Builder:
                 else:
                     it = possessive_phrase(arg, form, g, plural)
                     eng = f"{_EN_POSS[arg]} {english}"
+                # l'uovo is masculine, le uova feminine
+                same = g == singular[1] or number_used == "plural"
+                gender = _GENDER[g] if same else f"{_GENDER[singular[1]]}, plural {_GENDER[g]}"
+                if "both" in (lx["gender"], semantics.features(sense).get("singular_gender")):
+                    gender = _GENDER["both"]
+                eng = corrected.get((lx["id"], kind, number), eng)
                 self.add(
                     key=f"nphrase:{lx['id']}:{family}-{arg}:{number}{semantics.form_suffix(sense)}",
                     lexeme_id=lx["id"],
@@ -595,7 +866,7 @@ class _Builder:
                                 number=number,
                             )
                         ),
-                        "Details": _esc(f"{lx['display']} · {_GENDER[g]}"),
+                        "Details": _esc(f"{self.shown(lx, '')[0]} · {gender}"),
                         "Audio": _snd(it),
                     },
                     tags=["noun-phrase", f"noun::{word}"],
@@ -617,10 +888,14 @@ class _Builder:
         for r in self.conn.execute(
             """SELECT l.*, s.prompt FROM lexemes l JOIN senses s ON s.lexeme_id = l.id AND s.active=1 AND s.idx=0
                WHERE l.status = 'ready' AND l.ignored IS NULL AND l.pos NOT IN ('phrase', 'num', 'letter')
-                 AND l.id IN (SELECT lexeme_id FROM list_items)"""
+                 AND l.id IN ("""
+            + CARD_ROOTS
+            + ")"
         ):
             english = _first_alt(r["prompt"]).removeprefix("to ").strip()
             score, rule = cognate(r["lemma"], english)
+            if r["lemma"] in _NOT_BY_RULE:
+                continue
             if not rule or score < 0.88:  # the rule made them match (nation → nazione: 1.0)
                 continue
             # Both words must really end in the rule's suffixes ("salt" is not -al → -ale).
@@ -681,10 +956,12 @@ def candidates(conn):
     """One materialization for planning, publishing and workload reporting."""
     b = _Builder(conn)
     b.vocab_and_phrases()
+    b.caution_boxes()
     b.verb_form_notes()
     b.noun_phrase_notes()
     b.cognate_notes()
     b.mistake_notes()
+    b.same_english()
     # Exported decks: study order alone, numbered within each deck, so neither
     # your progress nor another deck's changes reorder (and rewrite) a deck.
     position: dict[str, int] = defaultdict(int)
@@ -771,6 +1048,8 @@ def build(conn: sqlite3.Connection) -> dict:
     BLOCKED.update(sorted(blocked.items(), key=lambda kv: -kv[1]))
     if blocked:
         report.detail("  waiting on: " + ", ".join(f"{k} {v}" for k, v in BLOCKED.items()))
+    if b.ambiguous:
+        report.detail(f"  {len(b.ambiguous)} English prompts fit two cards and need a hint on their words")
     return {k: {"ready": v[0], "waiting": v[1]} for k, v in counts.items()}
 
 
@@ -822,6 +1101,12 @@ CSS = """
   border-radius: 8px; background-color: #fffbeb; color: #78350f; font-size: 0.85em; line-height: 1.5; text-align: left; }
 .fact-title { display: block; font-size: 0.75em; font-weight: 700; text-transform: uppercase;
   letter-spacing: 0.06em; color: #b45309; margin-bottom: 2px; }
+.caution { margin: 12px auto 0; max-width: 34em; padding: 8px 12px; border: 2px solid; border-radius: 8px;
+  font-size: 0.85em; line-height: 1.5; text-align: left; }
+.caution-title { display: block; font-size: 0.75em; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.06em; margin-bottom: 2px; }
+.caution.same { border-color: #dc2626; background-color: #fef2f2; color: #991b1b; }
+.caution.lookalike { border-color: #ea580c; background-color: #fff7ed; color: #9a3412; }
 .card-image { margin: 12px 0; }
 .card-image img { max-height: 420px; max-width: 100%; border-radius: 10px; }
 hr#answer { border: 0; border-top: 1px solid #ddd; margin: 20px 0; }
@@ -832,7 +1117,44 @@ hr#answer { border: 0; border-top: 1px solid #ddd; margin: 20px 0; }
 .nightMode .example .literal, .night_mode .example .literal { color: #9ca3af; }
 .nightMode .fact, .night_mode .fact { background-color: #3b2a12; color: #fde68a; }
 .nightMode .fact-title, .night_mode .fact-title { color: #fbbf24; }
+.nightMode .caution.same, .night_mode .caution.same { background-color: #3f1416; color: #fecaca; border-color: #f87171; }
+.nightMode .caution.lookalike, .night_mode .caution.lookalike { background-color: #3b1d0b; color: #fed7aa; border-color: #fb923c; }
 """
+
+#: Red / orange look-alike boxes, on the answer side only so they never give the answer away.
+_CAUTION = "\n  {{#Caution}}{{Caution}}{{/Caution}}"
+
+#: AnkiWeb never autoplays recordings (the Anki apps do), so a small script plays
+#: them there: on every card in the pipeline's decks, and only on AnkiWeb.
+AUTOPLAY_PREFIX = decks.PREFIX
+
+
+def _autoplay(side: str) -> str:
+    """The AnkiWeb autoplay script for one side: "question" plays the front's
+    recording (not again when the answer repeats the front), "answer" plays the
+    first recording below the answer line."""
+    return f"""
+<div class="fc-autoplay" data-deck="{{{{Deck}}}}" data-side="{side}" hidden></div>
+<script>
+(function () {{
+  var prefix = {json.dumps(AUTOPLAY_PREFIX)};
+  if (!/(^|\\.)(ankiweb|ankiuser)\\.net$/.test(location.hostname)) return;
+  var marks = document.querySelectorAll(".fc-autoplay");
+  var mark = marks[marks.length - 1];
+  if (!mark || (mark.getAttribute("data-deck") || "").indexOf(prefix) !== 0) return;
+  var answer = document.getElementById("answer");
+  if (mark.getAttribute("data-side") === "question" && answer) return;
+  setTimeout(function () {{
+    var sounds = Array.prototype.slice.call(document.querySelectorAll("audio")).filter(function (a) {{
+      return !answer || (answer.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }});
+    if (!sounds.length) return;
+    var playing = sounds[0].play();
+    if (playing && playing.catch) playing.catch(function () {{}});
+  }}, 0);
+}})();
+</script>"""
+
 
 _EXTRAS = """
   {{#Details}}<div class="details">{{Details}}</div>{{/Details}}
@@ -851,13 +1173,17 @@ TEMPLATES = [
   <div class="front-text">{{Italian}}</div>
   {{#IPA}}<div class="ipa">{{IPA}}</div>{{/IPA}}
   {{Audio}}
-</div>
+</div>"""
+        + _autoplay("question")
+        + """
 {{/Recognition}}""",
         "Back": """{{FrontSide}}
 <hr id="answer">
 <div class="card-container">
   <div class="back-highlight">{{English}}</div>
-  {{#Hint}}<div class="hint">{{Hint}}</div>{{/Hint}}
+  {{#Hint}}<div class="hint">{{Hint}}</div>{{/Hint}}"""
+        + _CAUTION
+        + """
   {{#Image}}<div class="card-image">{{Image}}</div>{{/Image}}"""
         + _EXTRAS
         + "</div>",
@@ -878,6 +1204,8 @@ TEMPLATES = [
   <div class="back-highlight">{{Italian}}</div>
   {{#IPA}}<div class="ipa">{{IPA}}</div>{{/IPA}}
   {{Audio}}"""
+        + _autoplay("answer")
+        + _CAUTION
         + _EXTRAS
         + "</div>",
     },

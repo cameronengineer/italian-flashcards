@@ -13,11 +13,11 @@ class ReconcileTests(unittest.TestCase):
         c = database(self)
         lexeme(c)
         f = desired(c)
-        old = reconcile.AnkiNote(10, "vocab:x:2", {}, [], [100], {"Italian::Test"})
+        old = reconcile.AnkiNote(10, "vocab:x:2", {}, [], [100], {"Cam's Decks - Italiano Test"})
         plan = reconcile.Plan(
             add=[
                 {
-                    "deckName": "Italian::Test",
+                    "deckName": "Cam's Decks - Italiano Test",
                     "modelName": reconcile.MODEL_NAME,
                     "fields": f,
                     "tags": ["fc::owned"],
@@ -69,18 +69,18 @@ class ReconcileTests(unittest.TestCase):
             ["fc::owned", "leech", "list::new", "personal"],
         )
 
-    def test_unknown_v4_blocks_model_changes(self):
+    def test_unknown_notes_of_our_type_are_not_ours(self):
         c = database(self)
         lexeme(c)
         f = desired(c)
         note = reconcile.AnkiNote(10, f["Key"], f, [], [100], {"Other"})
-        conflicts = []
+        foreign = []
         with (
             patch.object(reconcile, "invoke", return_value=[reconcile.MODEL_NAME]),
             patch.object(reconcile, "_notes", return_value=[note]),
         ):
-            self.assertEqual(reconcile.owned_notes(c, conflicts=conflicts), [])
-        self.assertTrue(conflicts)
+            self.assertEqual(reconcile.owned_notes(c, foreign=foreign), [])
+        self.assertEqual(foreign, [note])
 
 
 class GenerationTests(unittest.TestCase):
@@ -132,7 +132,11 @@ class GenerationTests(unittest.TestCase):
         c.execute("UPDATE ai_jobs SET status='done'")
         self.assertFalse(queue._enqueue(c, "lexeme_enrich", "x", 1, {**payload, "dictionary_version": "new"}))
         self.assertEqual(c.execute("SELECT status FROM ai_jobs").fetchone()[0], "done")
-        self.assertTrue(queue._enqueue(c, "lexeme_enrich", "x", 1, {**payload, "italian": "la casetta"}))
+        # Nor by a correction to the word; a new dictionary meaning is a real change.
+        self.assertFalse(queue._enqueue(c, "lexeme_enrich", "x", 1, {**payload, "italian": "le case"}))
+        evidence = {"candidates": [{"source_id": "m1", "glosses": ["house"]}]}
+        payload |= {"meaning_evidence": evidence, "_meaning_ids": {"m1": "dictionary:a"}}
+        self.assertTrue(queue._enqueue(c, "lexeme_enrich", "x", 1, payload))
 
     def test_failed_jobs_stay_failed_when_reopened(self):
         c = database(self)
@@ -217,9 +221,9 @@ class GenerationTests(unittest.TestCase):
 class BatchedRetirementTests(unittest.TestCase):
     def test_owned_predecessors_are_deleted_regardless_of_history_but_foreign_notes_stay(self):
         c = database(self)
-        free = reconcile.AnkiNote(10, "vocab:a:2", {}, [], [100], {"Italian::Test"})
-        studied = reconcile.AnkiNote(11, "vocab:b:2", {}, [], [110], {"Italian::Test"})
-        foreign = reconcile.AnkiNote(12, "vocab:c:2", {}, [], [120], {"Italian::Test"})
+        free = reconcile.AnkiNote(10, "vocab:a:2", {}, [], [100], {"Cam's Decks - Italiano Test"})
+        studied = reconcile.AnkiNote(11, "vocab:b:2", {}, [], [110], {"Cam's Decks - Italiano Test"})
+        foreign = reconcile.AnkiNote(12, "vocab:c:2", {}, [], [120], {"Cam's Decks - Italiano Test"})
         plan = reconcile.Plan(retire=[free, studied, foreign])
         plan.retire_dependencies.update({10: None, 11: None, 12: None})
         calls = []
@@ -239,7 +243,7 @@ class BatchedRetirementTests(unittest.TestCase):
             if action == "getReviewsOfCards":
                 return {}
             if action == "getDecks":
-                return {"Italian::Test": [100, 110], "ZCam's Decks - Old": [120]}
+                return {"Cam's Decks - Italiano Test": [100, 110], "ZCam's Decks - Old": [120]}
             return []
 
         with (

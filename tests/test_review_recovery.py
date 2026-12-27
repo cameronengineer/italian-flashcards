@@ -70,7 +70,7 @@ class CompleteRecoveryTests(unittest.TestCase):
             (anki / "collection.media" / "studied.mp3").write_bytes(b"expensive preserved audio")
             Image.new("RGB", (3, 3), "white").save(root / "media" / "original.png")
             (root / "lists.toml").write_text(
-                '[[lists]]\nid="numbers"\nkind="numbers"\ntitle="Numbers"\ndeck="Italian::Numbers"\npath="numbers.csv"\n'
+                '[[lists]]\nid="numbers"\nkind="numbers"\ntitle="Numbers"\ndeck="Cam\'s Decks - Italiano Numeri"\npath="numbers.csv"\n'
             )
             # The manifest uses [[list]], matching the real parser.
             (root / "lists.toml").write_text(

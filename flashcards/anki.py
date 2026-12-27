@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import re
-import urllib.error
 import urllib.request
 from typing import Any
 
@@ -26,6 +26,10 @@ ACTIONS = frozenset(
 )  # fmt: skip
 
 
+class AnkiUnreachable(RuntimeError):
+    """Anki did not answer (closed, busy or timed out): worth trying again later."""
+
+
 def invoke(action: str, *, timeout: int = 60, **params: Any) -> Any:
     payload = json.dumps({"action": action, "version": ANKI_CONNECT_VERSION, "params": params}).encode(
         "utf-8"
@@ -33,8 +37,10 @@ def invoke(action: str, *, timeout: int = 60, **params: Any) -> Any:
     try:
         with urllib.request.urlopen(settings.anki.url, payload, timeout=timeout) as resp:
             result = json.load(resp)
-    except urllib.error.URLError as exc:
-        raise RuntimeError(
+    # A request that times out while Anki works, or a connection it drops half-way,
+    # is no URLError.
+    except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
+        raise AnkiUnreachable(
             "Could not reach AnkiConnect. Make sure Anki is running with "
             f"the AnkiConnect add-on enabled ({settings.anki.url})."
         ) from exc
@@ -88,7 +94,14 @@ def new_card_queue(sample: int = 100) -> dict:
     decks: dict[str, dict[str, int]] = {}
     for _due, deck, label in upcoming:
         decks.setdefault(deck, dict.fromkeys(DIRECTIONS.values(), 0))[label] += 1
-    config = invoke("getDeckConfig", deck="Italian") or {}
+    # No parent deck holds the options any more: read them from the pipeline's
+    # decks (they share one preset, "Italian flashcards").
+    from .decks import owned
+
+    ours = sorted(d for d in invoke("deckNames") if owned(d))
+    configs = {d: invoke("getDeckConfig", deck=d) or {} for d in ours}
+    config = configs[ours[0]] if ours else {}
+    others = sorted(d for d, c in configs.items() if c.get("id") != config.get("id"))
     return {
         "waiting": waiting,
         f"next_{sample}_by_position": {
@@ -103,6 +116,7 @@ def new_card_queue(sample: int = 100) -> dict:
             "new_card_sort_order": SORT.get(config.get("newSortOrder"), config.get("newSortOrder")),
             "bury_new_siblings": config.get("new", {}).get("bury"),
             "bury_review_siblings": config.get("rev", {}).get("bury"),
+            "decks_on_another_preset": others,
         },
     }
 
