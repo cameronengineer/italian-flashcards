@@ -5,12 +5,12 @@
 {"context": {"count": 158, "example_at": "0:03:34", "first_seen": "0:02:51", "forms": ["ho", "ha", "hai", "hanno"], "row": 5}, "lemma": "avere", "list": "benvenuti-al-sud", "pos": "verb", "rank": 5, "raw": "avere"}
 {"context": {"count": 155, "example_at": "0:03:17", "first_seen": "0:03:17", "forms": ["di", "della", "d'", "delle"], "row": 6}, "lemma": "di", "list": "benvenuti-al-sud", "pos": "prep", "rank": 6, "raw": "di"}
 {"context": {"count": 117, "example_at": "0:03:28", "first_seen": "0:03:28", "forms": ["a", "alle", "all'"], "row": 7}, "lemma": "a", "list": "benvenuti-al-sud", "pos": "prep", "rank": 7, "raw": "a"}
-{"context": {"count": 96, "example_at": "0:03:28", "first_seen": "0:02:09", "forms": ["che", "cui"], "row": 8}, "lemma": "che", "list": "benvenuti-al-sud", "pos": "pron", "rank": 8, "raw": "che"}
+{"context": {"count": 95, "example_at": "0:03:28", "first_seen": "0:02:09", "forms": ["che"], "row": 8}, "lemma": "che", "list": "benvenuti-al-sud", "pos": "pron", "rank": 8, "raw": "che"}
 {"context": {"count": 79, "example_at": "0:03:37", "first_seen": "0:01:25", "forms": ["per"], "row": 9}, "lemma": "per", "list": "benvenuti-al-sud", "pos": "prep", "rank": 9, "raw": "per"}
 {"context": {"count": 72, "example_at": "0:04:04", "first_seen": "0:04:04", "forms": ["e"], "row": 10}, "lemma": "e", "list": "benvenuti-al-sud", "pos": "conj", "rank": 10, "raw": "e"}
 {"context": {"count": 69, "example_at": "0:03:43", "first_seen": "0:02:44", "forms": ["fatto", "fare", "fa", "fai"], "row": 11}, "lemma": "fare", "list": "benvenuti-al-sud", "pos": "verb", "rank": 11, "raw": "fare"}
 {"context": {"count": 65, "example_at": "0:03:58", "first_seen": "0:02:53", "forms": ["stai", "sto", "sta", "stanno"], "row": 12}, "lemma": "stare", "list": "benvenuti-al-sud", "pos": "verb", "rank": 12, "raw": "stare"}
-{"context": {"count": 77, "example_at": "0:03:43", "first_seen": "0:02:12", "forms": ["ti", "tu"], "row": 13}, "lemma": "tu", "list": "benvenuti-al-sud", "pos": "pron", "rank": 13, "raw": "ti"}
+{"context": {"count": 63, "example_at": "0:03:43", "first_seen": "0:02:12", "forms": ["ti"], "row": 13}, "lemma": "ti", "list": "benvenuti-al-sud", "pos": "pron", "rank": 13, "raw": "ti"}
 {"context": {"count": 60, "example_at": "0:13:48", "first_seen": "0:02:44", "forms": ["posso", "puoi", "può", "potresti"], "row": 14}, "lemma": "potere", "list": "benvenuti-al-sud", "pos": "verb", "rank": 14, "raw": "potere"}
 {"context": {"count": 58, "example_at": "0:04:23", "first_seen": "0:02:46", "forms": ["qui"], "row": 15}, "lemma": "qui", "list": "benvenuti-al-sud", "pos": "adv", "rank": 15, "raw": "qui"}
 {"context": {"count": 57, "example_at": "0:04:04", "first_seen": "0:04:04", "forms": ["vai", "andare", "va", "andiamo"], "row": 16}, "lemma": "andare", "list": "benvenuti-al-sud", "pos": "verb", "rank": 16, "raw": "andare"}
@@ -73,6 +73,7 @@
 {"context": {"count": 14, "example_at": "0:04:27", "first_seen": "0:04:27", "forms": ["del"], "row": 73}, "lemma": "del", "list": "benvenuti-al-sud", "pos": "prep", "rank": 73, "raw": "del"}
 {"context": {"count": 14, "example_at": "0:24:03", "first_seen": "0:10:30", "forms": ["ne", "n'"], "row": 74}, "lemma": "ne", "list": "benvenuti-al-sud", "pos": "pron", "rank": 74, "raw": "ne"}
 {"context": {"count": 14, "example_at": "0:12:39", "first_seen": "0:12:39", "forms": ["mangiare", "mangia", "mangiarlo", "mangi"], "row": 75}, "lemma": "mangiare", "list": "benvenuti-al-sud", "pos": "verb", "rank": 75, "raw": "mangiare"}
+{"context": {"count": 14, "example_at": "0:14:41", "first_seen": "0:14:41", "forms": ["tu"], "row": 76}, "lemma": "tu", "list": "benvenuti-al-sud", "pos": "pron", "rank": 76, "raw": "tu"}
 {"context": {"count": 14, "example_at": "0:21:48", "first_seen": "0:21:48", "forms": ["io"], "row": 77}, "lemma": "io", "list": "benvenuti-al-sud", "pos": "pron", "rank": 77, "raw": "io"}
 {"context": {"count": 13, "example_at": "0:03:17", "first_seen": "0:02:46", "forms": ["anni", "anno"], "row": 78}, "lemma": "anno", "list": "benvenuti-al-sud", "pos": "noun", "rank": 78, "raw": "anno"}
 {"context": {"count": 13, "example_at": "0:12:39", "first_seen": "0:12:04", "forms": ["ora"], "row": 79}, "lemma": "ora", "list": "benvenuti-al-sud", "pos": "adv", "rank": 79, "raw": "ora"}
@@ -597,6 +598,7 @@
 {"context": {"count": 1, "example_at": "0:09:11", "first_seen": "0:09:11", "forms": ["mobilità"], "row": 598}, "lemma": "mobilità", "list": "benvenuti-al-sud", "pos": "noun", "rank": 598, "raw": "mobilità"}
 {"context": {"count": 1, "example_at": "0:09:11", "first_seen": "0:09:11", "forms": ["recente"], "row": 599}, "lemma": "recente", "list": "benvenuti-al-sud", "pos": "adj", "rank": 599, "raw": "recente"}
 {"context": {"count": 1, "example_at": "0:09:11", "first_seen": "0:09:11", "forms": ["ridotta"], "row": 600}, "lemma": "ridotto", "list": "benvenuti-al-sud", "pos": "adj", "rank": 600, "raw": "ridotto"}
+{"context": {"count": 1, "example_at": "0:09:17", "first_seen": "0:09:17", "forms": ["cui"], "row": 601}, "lemma": "cui", "list": "benvenuti-al-sud", "pos": "pron", "rank": 601, "raw": "cui"}
 {"context": {"count": 1, "example_at": "0:09:17", "first_seen": "0:09:17", "forms": ["richiedente"], "row": 602}, "lemma": "richiedente", "list": "benvenuti-al-sud", "pos": "noun", "rank": 602, "raw": "richiedente"}
 {"context": {"count": 1, "example_at": "0:09:26", "first_seen": "0:09:26", "forms": ["entrambi"], "row": 603}, "lemma": "entrambi", "list": "benvenuti-al-sud", "pos": "adj", "rank": 603, "raw": "entrambi"}
 {"context": {"count": 1, "example_at": "0:09:31", "first_seen": "0:09:31", "forms": ["sana"], "row": 604}, "lemma": "sano", "list": "benvenuti-al-sud", "pos": "adj", "rank": 604, "raw": "sano"}
@@ -1196,9 +1198,10 @@
 {"context": {"cils_function": "sostantivo", "row": 25}, "hint": "animal", "lemma": "animale", "list": "cils-a1", "pos": "noun", "rank": 25, "raw": "l'animale"}
 {"context": {"cils_function": "sostantivo", "row": 26}, "hint": "bicycle", "lemma": "bici", "list": "cils-a1", "pos": "noun", "rank": 26, "raw": "la bicicletta"}
 {"context": {"cils_function": "sostantivo", "row": 27}, "hint": "church", "lemma": "chiesa", "list": "cils-a1", "pos": "noun", "rank": 27, "raw": "la chiesa"}
-{"context": {"cils_function": "articolo", "row": 28}, "hint": "the", "lemma": "la", "list": "cils-a1", "pos": "article", "rank": 28, "raw": "gli"}
+{"context": {"cils_function": "articolo", "row": 28}, "hint": "the", "lemma": "gli", "list": "cils-a1", "pos": "article", "rank": 28, "raw": "gli"}
 {"context": {"cils_function": "sostantivo", "row": 29}, "hint": "music", "lemma": "musica", "list": "cils-a1", "pos": "noun", "rank": 29, "raw": "la musica"}
 {"context": {"cils_function": "sostantivo", "row": 30}, "hint": "notebook", "lemma": "quaderno", "list": "cils-a1", "pos": "noun", "rank": 30, "raw": "il quaderno"}
+{"context": {"cils_function": "articolo", "row": 31}, "hint": "the", "lemma": "i", "list": "cils-a1", "pos": "article", "rank": 31, "raw": "i"}
 {"context": {"cils_function": "interiezione", "row": 32}, "hint": "good evening", "lemma": "buonasera", "list": "cils-a1", "pos": "intj", "rank": 32, "raw": "buonasera"}
 {"context": {"cils_function": "avverbio", "row": 33}, "hint": "often", "lemma": "spesso", "list": "cils-a1", "pos": "adv", "rank": 33, "raw": "spesso"}
 {"context": {"cils_function": "avverbio", "row": 34}, "hint": "always", "lemma": "sempre", "list": "cils-a1", "pos": "adv", "rank": 34, "raw": "sempre"}
@@ -1263,6 +1266,7 @@
 {"context": {"cils_function": "sostantivo", "row": 93}, "hint": "euro", "lemma": "euro", "list": "cils-a1", "pos": "noun", "rank": 93, "raw": "l'euro"}
 {"context": {"cils_function": "verbo transitivo", "row": 94}, "hint": "to carry", "lemma": "portare", "list": "cils-a1", "pos": "verb", "rank": 94, "raw": "portare"}
 {"context": {"cils_function": "sostantivo", "row": 95}, "hint": "spaghetti", "lemma": "spaghetto", "list": "cils-a1", "pos": "noun", "rank": 95, "raw": "lo spaghetto"}
+{"context": {"cils_function": "articolo", "row": 96}, "hint": "the", "lemma": "la", "list": "cils-a1", "pos": "article", "rank": 96, "raw": "la"}
 {"context": {"cils_function": "aggettivo", "row": 97}, "hint": "sick", "lemma": "malato", "list": "cils-a1", "pos": "adj", "rank": 97, "raw": "malato/a/i/e"}
 {"context": {"cils_function": "pronome", "row": 98}, "hint": "they", "lemma": "loro", "list": "cils-a1", "pos": "pron", "rank": 98, "raw": "loro"}
 {"context": {"cils_function": "sostantivo", "row": 99}, "hint": "pizzeria", "lemma": "pizzeria", "list": "cils-a1", "pos": "noun", "rank": 99, "raw": "la pizzeria"}
@@ -1427,7 +1431,7 @@
 {"context": {"cils_function": "sostantivo", "row": 258}, "hint": "pencil", "lemma": "matita", "list": "cils-a1", "pos": "noun", "rank": 258, "raw": "la matita"}
 {"context": {"cils_function": "verbo transitivo", "row": 259}, "hint": "to listen", "lemma": "ascoltare", "list": "cils-a1", "pos": "verb", "rank": 259, "raw": "ascoltare"}
 {"context": {"cils_function": "sostantivo", "row": 260}, "hint": "shoe", "lemma": "scarpa", "list": "cils-a1", "pos": "noun", "rank": 260, "raw": "la scarpa"}
-{"context": {"cils_function": "pronome", "row": 261}, "hint": "you", "lemma": "tu", "list": "cils-a1", "pos": "pron", "rank": 261, "raw": "ti"}
+{"context": {"cils_function": "pronome", "row": 261}, "hint": "you", "lemma": "ti", "list": "cils-a1", "pos": "pron", "rank": 261, "raw": "ti"}
 {"context": {"cils_function": "po’", "row": 262}, "hint": "little", "lemma": "poco", "list": "cils-a1", "pos": "adv", "rank": 262, "raw": "poco"}
 {"context": {"cils_function": "agg. – pron.", "row": 263}, "hint": "that", "lemma": "quello", "list": "cils-a1", "pos": "adj", "rank": 263, "raw": "quello"}
 {"context": {"cils_function": "interiezione", "row": 264}, "hint": "help", "lemma": "aiuto", "list": "cils-a1", "pos": "intj", "rank": 264, "raw": "aiuto"}
@@ -1540,6 +1544,7 @@
 {"context": {"cils_function": "interiezione", "row": 371}, "hint": "goodbye", "lemma": "arrivederci", "list": "cils-a1", "pos": "intj", "rank": 371, "raw": "arrivederci"}
 {"context": {"cils_function": "aggettivo", "row": 372}, "hint": "happy", "lemma": "felice", "list": "cils-a1", "pos": "adj", "rank": 372, "raw": "felice/i"}
 {"context": {"cils_function": "verbo intransitivo", "row": 373}, "hint": "to be able to", "lemma": "potere", "list": "cils-a1", "pos": "verb", "rank": 373, "raw": "potere"}
+{"context": {"cils_function": "pronome", "row": 374}, "hint": "you", "lemma": "tu", "list": "cils-a1", "pos": "pron", "rank": 374, "raw": "tu"}
 {"context": {"cils_function": "sostantivo", "row": 375}, "hint": "museum", "lemma": "museo", "list": "cils-a1", "pos": "noun", "rank": 375, "raw": "il museo"}
 {"context": {"cils_function": "sostantivo", "row": 376}, "hint": "lunch", "lemma": "pranzo", "list": "cils-a1", "pos": "noun", "rank": 376, "raw": "il pranzo"}
 {"context": {"cils_function": "sostantivo", "row": 377}, "hint": "sugar", "lemma": "zucchero", "list": "cils-a1", "pos": "noun", "rank": 377, "raw": "lo zucchero"}
@@ -1724,7 +1729,7 @@
 {"context": {"cils_function": "sostantivo", "row": 71}, "hint": "newspaper", "lemma": "giornale", "list": "cils-a2", "pos": "noun", "rank": 71, "raw": "il giornale"}
 {"context": {"cils_function": "sostantivo", "row": 72}, "hint": "stamp", "lemma": "francobollo", "list": "cils-a2", "pos": "noun", "rank": 72, "raw": "il francobollo"}
 {"context": {"cils_function": "sostantivo", "row": 73}, "hint": "music", "lemma": "musica", "list": "cils-a2", "pos": "noun", "rank": 73, "raw": "la musica"}
-{"context": {"cils_function": "pronome", "row": 74}, "hint": "you", "lemma": "tu", "list": "cils-a2", "pos": "pron", "rank": 74, "raw": "ti"}
+{"context": {"cils_function": "pronome", "row": 74}, "hint": "you", "lemma": "ti", "list": "cils-a2", "pos": "pron", "rank": 74, "raw": "ti"}
 {"context": {"cils_function": "verbo transitivo", "row": 75}, "hint": "to hold", "lemma": "tenere", "list": "cils-a2", "pos": "verb", "rank": 75, "raw": "tenere"}
 {"context": {"cils_function": "avverbio", "row": 76}, "hint": "then", "lemma": "allora", "list": "cils-a2", "pos": "adv", "rank": 76, "raw": "allora"}
 {"context": {"cils_function": "sostantivo", "row": 77}, "hint": "drink", "lemma": "bibita", "list": "cils-a2", "pos": "noun", "rank": 77, "raw": "la bibita"}
@@ -1979,6 +1984,7 @@
 {"context": {"cils_function": "verbo transitivo", "row": 326}, "hint": "to rediscover", "lemma": "ritrovare", "list": "cils-a2", "pos": "verb", "rank": 326, "raw": "ritrovare"}
 {"context": {"cils_function": "agg. - pron - avv.", "row": 327}, "hint": "how much", "lemma": "quanto", "list": "cils-a2", "pos": "adj", "rank": 327, "raw": "quanto"}
 {"context": {"cils_function": "avverbio", "row": 328}, "hint": "never", "lemma": "mai", "list": "cils-a2", "pos": "adv", "rank": 328, "raw": "mai"}
+{"context": {"cils_function": "pronome", "row": 329}, "hint": "you", "lemma": "tu", "list": "cils-a2", "pos": "pron", "rank": 329, "raw": "tu"}
 {"context": {"cils_function": "sostantivo", "row": 330}, "hint": "swimming", "lemma": "nuoto", "list": "cils-a2", "pos": "noun", "rank": 330, "raw": "il nuoto"}
 {"context": {"cils_function": "sostantivo", "row": 331}, "hint": "wardrobe", "lemma": "armadio", "list": "cils-a2", "pos": "noun", "rank": 331, "raw": "l'armadio"}
 {"context": {"cils_function": "sostantivo", "row": 332}, "hint": "vase", "lemma": "vaso", "list": "cils-a2", "pos": "noun", "rank": 332, "raw": "il vaso"}
@@ -2014,7 +2020,7 @@
 {"context": {"cils_function": "sostantivo", "row": 362}, "hint": "tip", "lemma": "mancia", "list": "cils-a2", "pos": "noun", "rank": 362, "raw": "la mancia"}
 {"context": {"cils_function": "sostantivo", "row": 363}, "hint": "shirt", "lemma": "camicia", "list": "cils-a2", "pos": "noun", "rank": 363, "raw": "la camicia"}
 {"context": {"cils_function": "aggettivo", "row": 364}, "hint": "true", "lemma": "vero", "list": "cils-a2", "pos": "adj", "rank": 364, "raw": "vero/a/i/e"}
-{"context": {"cils_function": "art. - pron.", "row": 365}, "hint": "the", "lemma": "la", "list": "cils-a2", "pos": "article", "rank": 365, "raw": "gli"}
+{"context": {"cils_function": "art. - pron.", "row": 365}, "hint": "the", "lemma": "gli", "list": "cils-a2", "pos": "article", "rank": 365, "raw": "gli"}
 {"context": {"cils_function": "sostantivo", "row": 366}, "hint": "toothpaste", "lemma": "dentifricio", "list": "cils-a2", "pos": "noun", "rank": 366, "raw": "il dentifricio"}
 {"context": {"cils_function": "sostantivo", "row": 367}, "hint": "centimeter", "lemma": "centimetro", "list": "cils-a2", "pos": "noun", "rank": 367, "raw": "il centimetro"}
 {"context": {"cils_function": "avverbio", "row": 368}, "hint": "outside", "lemma": "fuori", "list": "cils-a2", "pos": "adv", "rank": 368, "raw": "fuori"}
@@ -2041,6 +2047,7 @@
 {"context": {"cils_function": "pronome", "row": 389}, "hint": "you", "lemma": "voi", "list": "cils-a2", "pos": "pron", "rank": 389, "raw": "voi"}
 {"context": {"cils_function": "sostantivo", "row": 390}, "hint": "pharmacy", "lemma": "farmacia", "list": "cils-a2", "pos": "noun", "rank": 390, "raw": "la farmacia"}
 {"context": {"cils_function": "sostantivo", "row": 391}, "hint": "orange", "lemma": "arancia", "list": "cils-a2", "pos": "noun", "rank": 391, "raw": "l'arancia"}
+{"context": {"cils_function": "articolo", "row": 392}, "hint": "the", "lemma": "i", "list": "cils-a2", "pos": "article", "rank": 392, "raw": "i"}
 {"context": {"cils_function": "sostantivo", "row": 393}, "hint": "April", "lemma": "aprile", "list": "cils-a2", "pos": "noun", "rank": 393, "raw": "l'aprile"}
 {"context": {"cils_function": "sostantivo", "row": 394}, "hint": "ticket office", "lemma": "biglietteria", "list": "cils-a2", "pos": "noun", "rank": 394, "raw": "la biglietteria"}
 {"context": {"cils_function": "sostantivo", "row": 395}, "hint": "student", "lemma": "studente", "list": "cils-a2", "pos": "noun", "rank": 395, "raw": "lo studente/la studentessa"}
@@ -2093,6 +2100,7 @@
 {"context": {"cils_function": "sostantivo", "row": 442}, "hint": "airport", "lemma": "aeroporto", "list": "cils-a2", "pos": "noun", "rank": 442, "raw": "l'aeroporto"}
 {"context": {"cils_function": "sostantivo", "row": 443}, "hint": "evening", "lemma": "sera", "list": "cils-a2", "pos": "noun", "rank": 443, "raw": "la sera"}
 {"context": {"cils_function": "sostantivo", "row": 444}, "hint": "midnight", "lemma": "mezzanotte", "list": "cils-a2", "pos": "noun", "rank": 444, "raw": "la mezzanotte"}
+{"context": {"cils_function": "art. - pron", "row": 445}, "hint": "the", "lemma": "la", "list": "cils-a2", "pos": "article", "rank": 445, "raw": "la"}
 {"context": {"cils_function": "verbo transitivo", "row": 446}, "hint": "to color", "lemma": "colorare", "list": "cils-a2", "pos": "verb", "rank": 446, "raw": "colorare"}
 {"context": {"cils_function": "aggettivo", "row": 447}, "hint": "feminine", "lemma": "femminile", "list": "cils-a2", "pos": "adj", "rank": 447, "raw": "femminile/i"}
 {"context": {"cils_function": "sostantivo", "row": 448}, "hint": "campsite", "lemma": "campeggio", "list": "cils-a2", "pos": "noun", "rank": 448, "raw": "il campeggio"}
@@ -2396,7 +2404,7 @@
 {"context": {"cils_function": "sostantivo", "row": 746}, "hint": "side dish", "lemma": "contorno", "list": "cils-a2", "pos": "noun", "rank": 746, "raw": "il contorno"}
 {"context": {"cils_function": "sostantivo", "row": 747}, "hint": "sheet", "lemma": "foglio", "list": "cils-a2", "pos": "noun", "rank": 747, "raw": "il foglio"}
 {"context": {"cils_function": "sostantivo", "row": 748}, "hint": "aperitif", "lemma": "aperitivo", "list": "cils-a2", "pos": "noun", "rank": 748, "raw": "l'aperitivo"}
-{"context": {"cils_function": "sostantivo", "row": 749}, "hint": "subway", "lemma": "metro", "list": "cils-a2", "pos": "noun", "rank": 749, "raw": "la metropolitana"}
+{"context": {"cils_function": "sostantivo", "row": 749}, "hint": "subway", "lemma": "metropolitana", "list": "cils-a2", "pos": "noun", "rank": 749, "raw": "la metropolitana"}
 {"context": {"cils_function": "sostantivo", "row": 750}, "hint": "affection", "lemma": "affetto", "list": "cils-a2", "pos": "noun", "rank": 750, "raw": "l'affetto"}
 {"context": {"cils_function": "aggettivo", "row": 751}, "hint": "light", "lemma": "leggero", "list": "cils-a2", "pos": "adj", "rank": 751, "raw": "leggero/a/i/e"}
 {"context": {"cils_function": "sostantivo", "row": 752}, "hint": "bus", "lemma": "autobus", "list": "cils-a2", "pos": "noun", "rank": 752, "raw": "l'autobus"}
@@ -2653,6 +2661,7 @@
 {"context": {"cils_function": "sostantivo", "row": 1003}, "hint": "cake", "lemma": "torta", "list": "cils-a2", "pos": "noun", "rank": 1003, "raw": "la torta"}
 {"context": {"cils_function": "verbo transitivo", "row": 1004}, "hint": "to book", "lemma": "prenotare", "list": "cils-a2", "pos": "verb", "rank": 1004, "raw": "prenotare"}
 {"context": {"cils_function": "aggettivo", "row": 1005}, "hint": "lazy", "lemma": "pigro", "list": "cils-a2", "pos": "adj", "rank": 1005, "raw": "pigro/a/i/e"}
+{"context": {"cils_function": "sostantivo", "row": 1006}, "hint": "meter", "lemma": "metro", "list": "cils-a2", "pos": "noun", "rank": 1006, "raw": "il metro"}
 {"context": {"cils_function": "verbo transitivo", "row": 1007}, "hint": "to write", "lemma": "scrivere", "list": "cils-a2", "pos": "verb", "rank": 1007, "raw": "scrivere"}
 {"context": {"cils_function": "sostantivo", "row": 1008}, "hint": "thunderstorm", "lemma": "temporale", "list": "cils-a2", "pos": "noun", "rank": 1008, "raw": "il temporale"}
 {"context": {"cils_function": "sostantivo", "row": 1009}, "hint": "matter", "lemma": "materia", "list": "cils-a2", "pos": "noun", "rank": 1009, "raw": "la materia"}
@@ -2761,7 +2770,7 @@
 {"context": {"cils_function": "sostantivo", "row": 75}, "hint": "dentist", "lemma": "dentista", "list": "cils-b1", "pos": "noun", "rank": 75, "raw": "il dentista"}
 {"context": {"cils_function": "avverbio", "row": 76}, "hint": "quickly", "lemma": "velocemente", "list": "cils-b1", "pos": "adv", "rank": 76, "raw": "velocemente"}
 {"context": {"cils_function": "aggettivo", "row": 77}, "hint": "modern", "lemma": "moderno", "list": "cils-b1", "pos": "adj", "rank": 77, "raw": "moderno/a/i/e"}
-{"context": {"cils_function": "pronome", "row": 78}, "hint": "whom", "lemma": "che", "list": "cils-b1", "pos": "pron", "rank": 78, "raw": "cui"}
+{"context": {"cils_function": "pronome", "row": 78}, "hint": "whom", "lemma": "cui", "list": "cils-b1", "pos": "pron", "rank": 78, "raw": "cui"}
 {"context": {"cils_function": "sostantivo", "row": 79}, "hint": "silk", "lemma": "seta", "list": "cils-b1", "pos": "noun", "rank": 79, "raw": "la seta"}
 {"context": {"cils_function": "v.t.  - v. rifl. recip.", "row": 80}, "hint": "to meet", "lemma": "incontrare", "list": "cils-b1", "pos": "verb", "rank": 80, "raw": "incontrare"}
 {"context": {"cils_function": "sostantivo", "row": 81}, "hint": "gender", "lemma": "genere", "list": "cils-b1", "pos": "noun", "rank": 81, "raw": "il genere"}
@@ -2956,7 +2965,7 @@
 {"context": {"cils_function": "sostantivo", "row": 270}, "hint": "work", "lemma": "opera", "list": "cils-b1", "pos": "noun", "rank": 270, "raw": "l'opera"}
 {"context": {"cils_function": "sostantivo", "row": 271}, "hint": "car", "lemma": "macchina", "list": "cils-b1", "pos": "noun", "rank": 271, "raw": "la macchina"}
 {"context": {"cils_function": "sostantivo", "row": 272}, "hint": "rug", "lemma": "tappeto", "list": "cils-b1", "pos": "noun", "rank": 272, "raw": "il tappeto"}
-{"context": {"cils_function": "aggettivo - sostantivo", "row": 273}, "hint": "lyric poetry", "lemma": "lirico", "list": "cils-b1", "pos": "adj", "rank": 273, "raw": "la lirica"}
+{"context": {"cils_function": "sostantivo", "row": 273}, "hint": "lyric poetry", "lemma": "lirica", "list": "cils-b1", "pos": "noun", "rank": 273, "raw": "la lirica"}
 {"context": {"cils_function": "sostantivo", "row": 274}, "hint": "voice", "lemma": "voce", "list": "cils-b1", "pos": "noun", "rank": 274, "raw": "la voce"}
 {"context": {"cils_function": "sostantivo", "row": 275}, "hint": "luck", "lemma": "fortuna", "list": "cils-b1", "pos": "noun", "rank": 275, "raw": "la fortuna"}
 {"context": {"cils_function": "sostantivo", "row": 276}, "hint": "library", "lemma": "biblioteca", "list": "cils-b1", "pos": "noun", "rank": 276, "raw": "la biblioteca"}
@@ -2974,7 +2983,7 @@
 {"context": {"cils_function": "sostantivo", "row": 288}, "hint": "sun", "lemma": "sole", "list": "cils-b1", "pos": "noun", "rank": 288, "raw": "il sole"}
 {"context": {"cils_function": "preposizione", "row": 289}, "hint": "for", "lemma": "per", "list": "cils-b1", "pos": "prep", "rank": 289, "raw": "per"}
 {"context": {"cils_function": "verbo transitivo", "row": 290}, "hint": "believe", "lemma": "credere", "list": "cils-b1", "pos": "verb", "rank": 290, "raw": "credere"}
-{"context": {"cils_function": "sostantivo", "row": 291}, "hint": "subway", "lemma": "metro", "list": "cils-b1", "pos": "noun", "rank": 291, "raw": "la metro"}
+{"context": {"cils_function": "sostantivo", "row": 291}, "hint": "subway", "lemma": "metropolitana", "list": "cils-b1", "pos": "noun", "rank": 291, "raw": "la metro"}
 {"context": {"cils_function": "sostantivo", "row": 292}, "hint": "autumn", "lemma": "autunno", "list": "cils-b1", "pos": "noun", "rank": 292, "raw": "l'autunno"}
 {"context": {"cils_function": "sostantivo", "row": 293}, "hint": "paper", "lemma": "carta", "list": "cils-b1", "pos": "noun", "rank": 293, "raw": "la carta"}
 {"context": {"cils_function": "sostantivo", "row": 294}, "hint": "information", "lemma": "informazione", "list": "cils-b1", "pos": "noun", "rank": 294, "raw": "l'informazione"}
@@ -3193,7 +3202,7 @@
 {"context": {"cils_function": "sostantivo", "row": 507}, "hint": "part", "lemma": "parte", "list": "cils-b1", "pos": "noun", "rank": 507, "raw": "la parte"}
 {"context": {"cils_function": "sostantivo", "row": 508}, "hint": "country", "lemma": "paese", "list": "cils-b1", "pos": "noun", "rank": 508, "raw": "il paese"}
 {"context": {"cils_function": "sostantivo", "row": 509}, "hint": "forehead", "lemma": "fronte", "list": "cils-b1", "pos": "noun", "rank": 509, "raw": "la fronte"}
-{"context": {"cils_function": "art. - pron.", "row": 510}, "hint": "the", "lemma": "la", "list": "cils-b1", "pos": "article", "rank": 510, "raw": "gli"}
+{"context": {"cils_function": "art. - pron.", "row": 510}, "hint": "the", "lemma": "gli", "list": "cils-b1", "pos": "article", "rank": 510, "raw": "gli"}
 {"context": {"cils_function": "sostantivo", "row": 511}, "hint": "writer", "lemma": "scrittore", "list": "cils-b1", "pos": "noun", "rank": 511, "raw": "lo scrittore"}
 {"context": {"cils_function": "sostantivo", "row": 512}, "hint": "emotion", "lemma": "emozione", "list": "cils-b1", "pos": "noun", "rank": 512, "raw": "l'emozione"}
 {"context": {"cils_function": "verbo transitivo - verbo intransitivo", "row": 513}, "hint": "to begin", "lemma": "cominciare", "list": "cils-b1", "pos": "verb", "rank": 513, "raw": "cominciare"}
@@ -3261,7 +3270,7 @@
 {"context": {"cils_function": "sostantivo", "row": 575}, "hint": "colleague", "lemma": "collega", "list": "cils-b1", "pos": "noun", "rank": 575, "raw": "il collega"}
 {"context": {"cils_function": "sostantivo", "row": 576}, "hint": "son-in-law", "lemma": "genero", "list": "cils-b1", "pos": "noun", "rank": 576, "raw": "il genero"}
 {"context": {"cils_function": "sostantivo", "row": 577}, "hint": "credit", "lemma": "credito", "list": "cils-b1", "pos": "noun", "rank": 577, "raw": "il credito"}
-{"context": {"cils_function": "pronome", "row": 578}, "hint": "you", "lemma": "tu", "list": "cils-b1", "pos": "pron", "rank": 578, "raw": "ti"}
+{"context": {"cils_function": "pronome", "row": 578}, "hint": "you", "lemma": "ti", "list": "cils-b1", "pos": "pron", "rank": 578, "raw": "ti"}
 {"context": {"cils_function": "aggettivo", "row": 579}, "hint": "necessary", "lemma": "necessario", "list": "cils-b1", "pos": "adj", "rank": 579, "raw": "necessario/a/i/e"}
 {"context": {"cils_function": "sostantivo", "row": 580}, "hint": "fever", "lemma": "febbre", "list": "cils-b1", "pos": "noun", "rank": 580, "raw": "la febbre"}
 {"context": {"cils_function": "aggettivo", "row": 581}, "hint": "correct", "lemma": "giusto", "list": "cils-b1", "pos": "adj", "rank": 581, "raw": "giusto/a/i/e"}
@@ -3369,6 +3378,7 @@
 {"context": {"cils_function": "sostantivo", "row": 683}, "hint": "wolf", "lemma": "lupo", "list": "cils-b1", "pos": "noun", "rank": 683, "raw": "il lupo"}
 {"context": {"cils_function": "sostantivo", "row": 684}, "hint": "ship", "lemma": "nave", "list": "cils-b1", "pos": "noun", "rank": 684, "raw": "la nave"}
 {"context": {"cils_function": "aggettivo", "row": 685}, "hint": "stingy", "lemma": "avaro", "list": "cils-b1", "pos": "adj", "rank": 685, "raw": "avaro/a/i/e"}
+{"context": {"cils_function": "articolo", "row": 686}, "hint": "the", "lemma": "i", "list": "cils-b1", "pos": "article", "rank": 686, "raw": "i"}
 {"context": {"cils_function": "verbo transitivo", "row": 687}, "hint": "to spend", "lemma": "trascorrere", "list": "cils-b1", "pos": "verb", "rank": 687, "raw": "trascorrere"}
 {"context": {"cils_function": "verbo transitivo", "row": 688}, "hint": "to color", "lemma": "colorare", "list": "cils-b1", "pos": "verb", "rank": 688, "raw": "colorare"}
 {"context": {"cils_function": "sostantivo", "row": 689}, "hint": "oil", "lemma": "olio", "list": "cils-b1", "pos": "noun", "rank": 689, "raw": "l'olio"}
@@ -3935,6 +3945,7 @@
 {"context": {"cils_function": "sostantivo", "row": 1250}, "hint": "winter", "lemma": "inverno", "list": "cils-b1", "pos": "noun", "rank": 1250, "raw": "l'inverno"}
 {"context": {"cils_function": "verbo transitivo", "row": 1251}, "hint": "translate", "lemma": "tradurre", "list": "cils-b1", "pos": "verb", "rank": 1251, "raw": "tradurre"}
 {"context": {"cils_function": "sostantivo", "row": 1252}, "hint": "disgust", "lemma": "schifo", "list": "cils-b1", "pos": "noun", "rank": 1252, "raw": "lo schifo"}
+{"context": {"cils_function": "art. - pron.", "row": 1253}, "hint": "the", "lemma": "la", "list": "cils-b1", "pos": "article", "rank": 1253, "raw": "la"}
 {"context": {"cils_function": "verbo intransitivo", "row": 1254}, "hint": "to die", "lemma": "morire", "list": "cils-b1", "pos": "verb", "rank": 1254, "raw": "morire"}
 {"context": {"cils_function": "sostantivo", "row": 1255}, "hint": "apple", "lemma": "mela", "list": "cils-b1", "pos": "noun", "rank": 1255, "raw": "la mela"}
 {"context": {"cils_function": "sostantivo", "row": 1256}, "hint": "geography", "lemma": "geografia", "list": "cils-b1", "pos": "noun", "rank": 1256, "raw": "la geografia"}
@@ -4024,6 +4035,7 @@
 {"context": {"cils_function": "avverbio", "row": 1340}, "hint": "then", "lemma": "poi", "list": "cils-b1", "pos": "adv", "rank": 1340, "raw": "poi"}
 {"context": {"cils_function": "aggettivo", "row": 1341}, "hint": "sad", "lemma": "triste", "list": "cils-b1", "pos": "adj", "rank": 1341, "raw": "triste/i"}
 {"context": {"cils_function": "aggettivo", "row": 1342}, "hint": "unique", "lemma": "unico", "list": "cils-b1", "pos": "adj", "rank": 1342, "raw": "unico/a/i/e"}
+{"context": {"cils_function": "pronome", "row": 1343}, "hint": "you", "lemma": "tu", "list": "cils-b1", "pos": "pron", "rank": 1343, "raw": "tu"}
 {"context": {"cils_function": "sostantivo", "row": 1344}, "hint": "police", "lemma": "polizia", "list": "cils-b1", "pos": "noun", "rank": 1344, "raw": "la polizia"}
 {"context": {"cils_function": "sostantivo", "row": 1345}, "hint": "ticket office", "lemma": "biglietteria", "list": "cils-b1", "pos": "noun", "rank": 1345, "raw": "la biglietteria"}
 {"context": {"cils_function": "aggettivo", "row": 1346}, "hint": "current", "lemma": "corrente", "list": "cils-b1", "pos": "adj", "rank": 1346, "raw": "corrente/i"}
@@ -4075,6 +4087,7 @@
 {"context": {"cils_function": "sostantivo", "row": 1393}, "hint": "north", "lemma": "nord", "list": "cils-b1", "pos": "noun", "rank": 1393, "raw": "il nord"}
 {"context": {"cils_function": "sostantivo", "row": 1394}, "hint": "plate", "lemma": "piatto", "list": "cils-b1", "pos": "noun", "rank": 1394, "raw": "il piatto"}
 {"context": {"cils_function": "sostantivo", "row": 1395}, "hint": "temperature", "lemma": "temperatura", "list": "cils-b1", "pos": "noun", "rank": 1395, "raw": "la temperatura"}
+{"context": {"cils_function": "pronome - congiunzione", "row": 1396}, "hint": "that", "lemma": "che", "list": "cils-b1", "pos": "pron", "rank": 1396, "raw": "che"}
 {"context": {"cils_function": "verbo transitivo", "row": 1397}, "hint": "to teach", "lemma": "insegnare", "list": "cils-b1", "pos": "verb", "rank": 1397, "raw": "insegnare"}
 {"context": {"cils_function": "sostantivo", "row": 1398}, "hint": "newspaper", "lemma": "giornale", "list": "cils-b1", "pos": "noun", "rank": 1398, "raw": "il giornale"}
 {"context": {"cils_function": "sostantivo", "row": 1399}, "hint": "window", "lemma": "finestra", "list": "cils-b1", "pos": "noun", "rank": 1399, "raw": "la finestra"}
@@ -4750,7 +4763,7 @@
 {"context": {"cils_function": "sostantivo", "row": 531}, "hint": "behavior", "lemma": "comportamento", "list": "cils-b2", "pos": "noun", "rank": 531, "raw": "il comportamento"}
 {"context": {"cils_function": "verbo riflessivo", "row": 532}, "hint": "to register", "lemma": "iscriversi", "list": "cils-b2", "pos": "verb", "rank": 532, "raw": "iscriversi"}
 {"context": {"cils_function": "avverbio", "row": 533}, "hint": "there", "lemma": "là", "list": "cils-b2", "pos": "adv", "rank": 533, "raw": "là"}
-{"context": {"cils_function": "aggettivo - sostantivo", "row": 534}, "hint": "lyric", "lemma": "lirico", "list": "cils-b2", "pos": "adj", "rank": 534, "raw": "la lirica"}
+{"context": {"cils_function": "sostantivo", "row": 534}, "hint": "lyric", "lemma": "lirica", "list": "cils-b2", "pos": "noun", "rank": 534, "raw": "la lirica"}
 {"context": {"cils_function": "sostantivo", "row": 535}, "hint": "cigarette", "lemma": "sigaretta", "list": "cils-b2", "pos": "noun", "rank": 535, "raw": "la sigaretta"}
 {"context": {"cils_function": "aggettivo", "row": 536}, "hint": "nice", "lemma": "simpatico", "list": "cils-b2", "pos": "adj", "rank": 536, "raw": "simpatico/a/i/e"}
 {"context": {"cils_function": "avverbio", "row": 537}, "hint": "finally", "lemma": "infine", "list": "cils-b2", "pos": "adv", "rank": 537, "raw": "infine"}
@@ -4878,7 +4891,7 @@
 {"context": {"cils_function": "sostantivo", "row": 659}, "hint": "cousin", "lemma": "cugino", "list": "cils-b2", "pos": "noun", "rank": 659, "raw": "il cugino"}
 {"context": {"cils_function": "aggettivo", "row": 660}, "hint": "usual", "lemma": "solito", "list": "cils-b2", "pos": "adj", "rank": 660, "raw": "solito/a/i/e"}
 {"context": {"cils_function": "verbo transitivo", "row": 661}, "hint": "to oblige", "lemma": "obbligare", "list": "cils-b2", "pos": "verb", "rank": 661, "raw": "obbligare"}
-{"context": {"cils_function": "pronome", "row": 662}, "hint": "whom", "lemma": "che", "list": "cils-b2", "pos": "pron", "rank": 662, "raw": "cui"}
+{"context": {"cils_function": "pronome", "row": 662}, "hint": "whom", "lemma": "cui", "list": "cils-b2", "pos": "pron", "rank": 662, "raw": "cui"}
 {"context": {"cils_function": "sostantivo", "row": 663}, "hint": "eye", "lemma": "occhio", "list": "cils-b2", "pos": "noun", "rank": 663, "raw": "l'occhio"}
 {"context": {"cils_function": "sostantivo", "row": 664}, "hint": "penalty", "lemma": "pena", "list": "cils-b2", "pos": "noun", "rank": 664, "raw": "la pena"}
 {"context": {"cils_function": "pronome", "row": 665}, "hint": "I", "lemma": "io", "list": "cils-b2", "pos": "pron", "rank": 665, "raw": "io"}
@@ -5001,11 +5014,12 @@
 {"context": {"cils_function": "sostantivo", "row": 782}, "hint": "oven", "lemma": "forno", "list": "cils-b2", "pos": "noun", "rank": 782, "raw": "il forno"}
 {"context": {"cils_function": "sostantivo", "row": 783}, "hint": "receipt", "lemma": "scontrino", "list": "cils-b2", "pos": "noun", "rank": 783, "raw": "lo scontrino"}
 {"context": {"cils_function": "sostantivo", "row": 784}, "hint": "toothpaste", "lemma": "dentifricio", "list": "cils-b2", "pos": "noun", "rank": 784, "raw": "il dentifricio"}
+{"context": {"cils_function": "pronome - congiunzione", "row": 785}, "hint": "that", "lemma": "che", "list": "cils-b2", "pos": "pron", "rank": 785, "raw": "che"}
 {"context": {"cils_function": "sostantivo", "row": 786}, "hint": "example", "lemma": "esempio", "list": "cils-b2", "pos": "noun", "rank": 786, "raw": "l'esempio"}
 {"context": {"cils_function": "sostantivo", "row": 787}, "hint": "month", "lemma": "mese", "list": "cils-b2", "pos": "noun", "rank": 787, "raw": "il mese"}
 {"context": {"cils_function": "sostantivo", "row": 788}, "hint": "gesture", "lemma": "gesto", "list": "cils-b2", "pos": "noun", "rank": 788, "raw": "il gesto"}
 {"context": {"cils_function": "verbo transitivo", "row": 789}, "hint": "exclude", "lemma": "escludere", "list": "cils-b2", "pos": "verb", "rank": 789, "raw": "escludere"}
-{"context": {"cils_function": "art. - pron.", "row": 790}, "hint": "the", "lemma": "la", "list": "cils-b2", "pos": "article", "rank": 790, "raw": "gli"}
+{"context": {"cils_function": "art. - pron.", "row": 790}, "hint": "the", "lemma": "gli", "list": "cils-b2", "pos": "article", "rank": 790, "raw": "gli"}
 {"context": {"cils_function": "sostantivo", "row": 791}, "hint": "news", "lemma": "notizia", "list": "cils-b2", "pos": "noun", "rank": 791, "raw": "la notizia"}
 {"context": {"cils_function": "sostantivo", "row": 792}, "hint": "wheel", "lemma": "ruota", "list": "cils-b2", "pos": "noun", "rank": 792, "raw": "la ruota"}
 {"context": {"cils_function": "sostantivo", "row": 793}, "hint": "sender", "lemma": "mittente", "list": "cils-b2", "pos": "noun", "rank": 793, "raw": "il mittente"}
@@ -5240,7 +5254,7 @@
 {"context": {"cils_function": "sostantivo", "row": 1022}, "hint": "February", "lemma": "febbraio", "list": "cils-b2", "pos": "noun", "rank": 1022, "raw": "il febbraio"}
 {"context": {"cils_function": "sostantivo", "row": 1023}, "hint": "descent", "lemma": "discesa", "list": "cils-b2", "pos": "noun", "rank": 1023, "raw": "la discesa"}
 {"context": {"cils_function": "sostantivo", "row": 1024}, "hint": "cellar", "lemma": "cantina", "list": "cils-b2", "pos": "noun", "rank": 1024, "raw": "la cantina"}
-{"context": {"cils_function": "sostantivo", "row": 1025}, "hint": "subway", "lemma": "metro", "list": "cils-b2", "pos": "noun", "rank": 1025, "raw": "la metropolitana"}
+{"context": {"cils_function": "sostantivo", "row": 1025}, "hint": "subway", "lemma": "metropolitana", "list": "cils-b2", "pos": "noun", "rank": 1025, "raw": "la metropolitana"}
 {"context": {"cils_function": "sostantivo", "row": 1026}, "hint": "wealth", "lemma": "ricchezza", "list": "cils-b2", "pos": "noun", "rank": 1026, "raw": "la ricchezza"}
 {"context": {"cils_function": "verbo transitivo - verbo intransitivo pronominale", "row": 1027}, "hint": "to report", "lemma": "riferire", "list": "cils-b2", "pos": "verb", "rank": 1027, "raw": "riferire"}
 {"context": {"cils_function": "verbo intransitivo pronominale", "row": 1028}, "hint": "to move", "lemma": "trasferirsi", "list": "cils-b2", "pos": "verb", "rank": 1028, "raw": "trasferirsi"}
@@ -5362,6 +5376,7 @@
 {"context": {"cils_function": "sostantivo", "row": 1144}, "hint": "staircase", "lemma": "scala", "list": "cils-b2", "pos": "noun", "rank": 1144, "raw": "la scala"}
 {"context": {"cils_function": "verbo transitivo - verbo intransitivo pronominale", "row": 1145}, "hint": "to call", "lemma": "chiamare", "list": "cils-b2", "pos": "verb", "rank": 1145, "raw": "chiamare"}
 {"context": {"cils_function": "sostantivo", "row": 1146}, "hint": "care", "lemma": "cura", "list": "cils-b2", "pos": "noun", "rank": 1146, "raw": "la cura"}
+{"context": {"cils_function": "pronome", "row": 1147}, "hint": "you", "lemma": "ti", "list": "cils-b2", "pos": "pron", "rank": 1147, "raw": "ti"}
 {"context": {"cils_function": "sostantivo", "row": 1148}, "hint": "love", "lemma": "amore", "list": "cils-b2", "pos": "noun", "rank": 1148, "raw": "l'amore"}
 {"context": {"cils_function": "inter. - cong.", "row": 1149}, "hint": "maybe", "lemma": "magari", "list": "cils-b2", "pos": "intj", "rank": 1149, "raw": "magari"}
 {"context": {"cils_function": "aggettivo", "row": 1150}, "hint": "deep", "lemma": "profondo", "list": "cils-b2", "pos": "adj", "rank": 1150, "raw": "profondo/a/i/e"}
@@ -5602,7 +5617,7 @@
 {"context": {"cils_function": "verbo transitivo", "row": 1385}, "hint": "welcome", "lemma": "accogliere", "list": "cils-b2", "pos": "verb", "rank": 1385, "raw": "accogliere"}
 {"context": {"cils_function": "sostantivo", "row": 1386}, "hint": "Tuesday", "lemma": "martedì", "list": "cils-b2", "pos": "noun", "rank": 1386, "raw": "il martedì"}
 {"context": {"cils_function": "verbo transitivo", "row": 1387}, "hint": "to prepare", "lemma": "preparare", "list": "cils-b2", "pos": "verb", "rank": 1387, "raw": "preparare"}
-{"context": {"cils_function": "aggettivo", "row": 1388}, "hint": "such", "lemma": "talo", "list": "cils-b2", "pos": "adj", "rank": 1388, "raw": "tale/i"}
+{"context": {"cils_function": "aggettivo", "row": 1388}, "hint": "such", "lemma": "tale", "list": "cils-b2", "pos": "adj", "rank": 1388, "raw": "tale/i"}
 {"context": {"cils_function": "verbo transitivo", "row": 1389}, "hint": "to cut", "lemma": "tagliare", "list": "cils-b2", "pos": "verb", "rank": 1389, "raw": "tagliare"}
 {"context": {"cils_function": "sostantivo", "row": 1390}, "hint": "high school", "lemma": "liceo", "list": "cils-b2", "pos": "noun", "rank": 1390, "raw": "il liceo"}
 {"context": {"cils_function": "interiezione - sostantivo", "row": 1391}, "hint": "courage", "lemma": "coraggio", "list": "cils-b2", "pos": "intj", "rank": 1391, "raw": "il coraggio"}
@@ -5674,6 +5689,7 @@
 {"context": {"cils_function": "sostantivo", "row": 1457}, "hint": "brother", "lemma": "fratello", "list": "cils-b2", "pos": "noun", "rank": 1457, "raw": "il fratello"}
 {"context": {"cils_function": "verbo transitivo", "row": 1458}, "hint": "to advise", "lemma": "consigliare", "list": "cils-b2", "pos": "verb", "rank": 1458, "raw": "consigliare"}
 {"context": {"cils_function": "sostantivo", "row": 1459}, "hint": "roast", "lemma": "arrosto", "list": "cils-b2", "pos": "noun", "rank": 1459, "raw": "l'arrosto"}
+{"context": {"cils_function": "art. - pron.", "row": 1460}, "hint": "the", "lemma": "la", "list": "cils-b2", "pos": "article", "rank": 1460, "raw": "la"}
 {"context": {"cils_function": "sostantivo", "row": 1461}, "hint": "protagonist", "lemma": "protagonista", "list": "cils-b2", "pos": "noun", "rank": 1461, "raw": "il protagonista"}
 {"context": {"cils_function": "sostantivo", "row": 1462}, "hint": "firefighter", "lemma": "pompiere", "list": "cils-b2", "pos": "noun", "rank": 1462, "raw": "il pompiere"}
 {"context": {"cils_function": "interiezione", "row": 1463}, "hint": "thank you", "lemma": "grazie", "list": "cils-b2", "pos": "intj", "rank": 1463, "raw": "grazie"}
@@ -6188,6 +6204,7 @@
 {"context": {"cils_function": "verbo transitivo", "row": 1973}, "hint": "to stop", "lemma": "smettere", "list": "cils-b2", "pos": "verb", "rank": 1973, "raw": "smettere"}
 {"context": {"cils_function": "sostantivo", "row": 1974}, "hint": "desk", "lemma": "scrivania", "list": "cils-b2", "pos": "noun", "rank": 1974, "raw": "la scrivania"}
 {"context": {"cils_function": "sostantivo", "row": 1975}, "hint": "row", "lemma": "schiera", "list": "cils-b2", "pos": "noun", "rank": 1975, "raw": "la schiera"}
+{"context": {"cils_function": "articolo", "row": 1976}, "hint": "the", "lemma": "i", "list": "cils-b2", "pos": "article", "rank": 1976, "raw": "i"}
 {"context": {"cils_function": "sostantivo", "row": 1977}, "hint": "army", "lemma": "esercito", "list": "cils-b2", "pos": "noun", "rank": 1977, "raw": "l'esercito"}
 {"context": {"cils_function": "aggettivo", "row": 1978}, "hint": "important", "lemma": "importante", "list": "cils-b2", "pos": "adj", "rank": 1978, "raw": "importante/i"}
 {"context": {"cils_function": "aggettivo", "row": 1979}, "hint": "enormous", "lemma": "enorme", "list": "cils-b2", "pos": "adj", "rank": 1979, "raw": "enorme/i"}
@@ -6297,7 +6314,7 @@
 {"context": {"count": 151, "example_at": "0:01:34", "first_seen": "0:01:34", "forms": ["non"], "row": 5}, "lemma": "non", "list": "eight-mountains", "pos": "adv", "rank": 5, "raw": "non"}
 {"context": {"count": 131, "example_at": "0:02:07", "first_seen": "0:02:07", "forms": ["di", "della", "delle", "dell'"], "row": 6}, "lemma": "di", "list": "eight-mountains", "pos": "prep", "rank": 6, "raw": "di"}
 {"context": {"count": 130, "example_at": "0:15:21", "first_seen": "0:03:18", "forms": ["va", "andare", "vai", "andiamo"], "row": 7}, "lemma": "andare", "list": "eight-mountains", "pos": "verb", "rank": 7, "raw": "andare"}
-{"context": {"count": 127, "example_at": "0:01:34", "first_seen": "0:01:34", "forms": ["che", "cui"], "row": 8}, "lemma": "che", "list": "eight-mountains", "pos": "pron", "rank": 8, "raw": "che"}
+{"context": {"count": 122, "example_at": "0:01:34", "first_seen": "0:01:34", "forms": ["che"], "row": 8}, "lemma": "che", "list": "eight-mountains", "pos": "pron", "rank": 8, "raw": "che"}
 {"context": {"count": 99, "example_at": "0:08:08", "first_seen": "0:08:08", "forms": ["per"], "row": 9}, "lemma": "per", "list": "eight-mountains", "pos": "prep", "rank": 9, "raw": "per"}
 {"context": {"count": 93, "example_at": "0:10:18", "first_seen": "0:01:42", "forms": ["e", "ed"], "row": 10}, "lemma": "e", "list": "eight-mountains", "pos": "conj", "rank": 10, "raw": "e"}
 {"context": {"count": 87, "example_at": "0:05:28", "first_seen": "0:04:02", "forms": ["sì"], "row": 11}, "lemma": "sì", "list": "eight-mountains", "pos": "adv", "rank": 11, "raw": "sì"}
@@ -6329,7 +6346,7 @@
 {"context": {"count": 31, "example_at": "0:12:58", "first_seen": "0:12:58", "forms": ["più"], "row": 37}, "lemma": "più", "list": "eight-mountains", "pos": "adv", "rank": 37, "raw": "più"}
 {"context": {"count": 30, "example_at": "0:15:37", "first_seen": "0:10:59", "forms": ["se"], "row": 38}, "lemma": "se", "list": "eight-mountains", "pos": "conj", "rank": 38, "raw": "se"}
 {"context": {"count": 30, "example_at": "0:17:48", "first_seen": "0:17:48", "forms": ["da", "dal", "dalle", "dalla"], "row": 39}, "lemma": "da", "list": "eight-mountains", "pos": "prep", "rank": 39, "raw": "da"}
-{"context": {"count": 39, "example_at": "0:11:41", "first_seen": "0:01:42", "forms": ["ti", "tu"], "row": 40}, "lemma": "tu", "list": "eight-mountains", "pos": "pron", "rank": 40, "raw": "ti"}
+{"context": {"count": 28, "example_at": "0:11:41", "first_seen": "0:01:42", "forms": ["ti"], "row": 40}, "lemma": "ti", "list": "eight-mountains", "pos": "pron", "rank": 40, "raw": "ti"}
 {"context": {"count": 28, "example_at": "0:17:03", "first_seen": "0:17:03", "forms": ["te"], "row": 41}, "lemma": "te", "list": "eight-mountains", "pos": "pron", "rank": 41, "raw": "te"}
 {"context": {"count": 27, "example_at": "0:11:41", "first_seen": "0:11:41", "forms": ["quando"], "row": 42}, "lemma": "quando", "list": "eight-mountains", "pos": "conj", "rank": 42, "raw": "quando"}
 {"context": {"count": 26, "example_at": "0:16:43", "first_seen": "0:16:28", "forms": ["devo", "dovuto", "deve", "devi"], "row": 43}, "lemma": "dovere", "list": "eight-mountains", "pos": "verb", "rank": 43, "raw": "dovere"}
@@ -6389,6 +6406,7 @@
 {"context": {"count": 11, "example_at": "0:01:34", "first_seen": "0:01:34", "forms": ["trovato", "trova", "trovati", "trovare"], "row": 97}, "lemma": "trovare", "list": "eight-mountains", "pos": "verb", "rank": 97, "raw": "trovare"}
 {"context": {"count": 11, "example_at": "0:08:28", "first_seen": "0:02:04", "forms": ["estate"], "row": 98}, "lemma": "estate", "list": "eight-mountains", "pos": "noun", "rank": 98, "raw": "estate"}
 {"context": {"count": 11, "example_at": "0:29:01", "first_seen": "0:03:48", "forms": ["buona", "buono", "buon"], "row": 99}, "lemma": "buono", "list": "eight-mountains", "pos": "adj", "rank": 99, "raw": "buono"}
+{"context": {"count": 11, "example_at": "0:11:32", "first_seen": "0:11:32", "forms": ["tu"], "row": 100}, "lemma": "tu", "list": "eight-mountains", "pos": "pron", "rank": 100, "raw": "tu"}
 {"context": {"count": 11, "example_at": "0:11:41", "first_seen": "0:11:35", "forms": ["chiama", "chiamato", "chiamo", "chiamano"], "row": 101}, "lemma": "chiamare", "list": "eight-mountains", "pos": "verb", "rank": 101, "raw": "chiamare"}
 {"context": {"count": 11, "example_at": "1:12:29", "first_seen": "0:20:32", "forms": ["bravo"], "row": 102}, "lemma": "bravo", "list": "eight-mountains", "pos": "adj", "rank": 102, "raw": "bravo"}
 {"context": {"count": 10, "example_at": "0:01:34", "first_seen": "0:01:34", "forms": ["vita", "vite"], "row": 103}, "lemma": "vita", "list": "eight-mountains", "pos": "noun", "rank": 103, "raw": "vita"}
@@ -6482,6 +6500,7 @@
 {"context": {"count": 5, "example_at": "1:12:38", "first_seen": "0:17:14", "forms": ["qualcosa"], "row": 191}, "lemma": "qualcosa", "list": "eight-mountains", "pos": "pron", "rank": 191, "raw": "qualcosa"}
 {"context": {"count": 5, "example_at": "0:18:47", "first_seen": "0:18:47", "forms": ["shh"], "row": 192}, "lemma": "shh", "list": "eight-mountains", "pos": "intj", "rank": 192, "raw": "shh"}
 {"context": {"count": 5, "example_at": "0:19:36", "first_seen": "0:19:36", "forms": ["uomo", "uomini"], "row": 193}, "lemma": "uomo", "list": "eight-mountains", "pos": "noun", "rank": 193, "raw": "uomo"}
+{"context": {"count": 5, "example_at": "0:19:44", "first_seen": "0:19:44", "forms": ["cui"], "row": 194}, "lemma": "cui", "list": "eight-mountains", "pos": "pron", "rank": 194, "raw": "cui"}
 {"context": {"count": 5, "example_at": "1:51:08", "first_seen": "0:20:01", "forms": ["ecco"], "row": 195}, "lemma": "ecco", "list": "eight-mountains", "pos": "adv", "rank": 195, "raw": "ecco"}
 {"context": {"count": 5, "example_at": "0:50:00", "first_seen": "0:20:56", "forms": ["giornata"], "row": 196}, "lemma": "giornata", "list": "eight-mountains", "pos": "noun", "rank": 196, "raw": "giornata"}
 {"context": {"count": 5, "example_at": "0:46:58", "first_seen": "0:21:42", "forms": ["cercare", "cercherò", "cercando", "cercato"], "row": 197}, "lemma": "cercare", "list": "eight-mountains", "pos": "verb", "rank": 197, "raw": "cercare"}
@@ -9573,7 +9592,7 @@
 {"context": {"freq_rank": 3415, "row": 1707, "zipf": 4.208165315}, "lemma": "territorio", "list": "frequency", "pos": "noun", "rank": 1707, "raw": "territorio"}
 {"context": {"freq_rank": 3416, "row": 1708, "zipf": 4.207747724}, "lemma": "estremamente", "list": "frequency", "pos": "adv", "rank": 1708, "raw": "estremamente"}
 {"context": {"freq_rank": 3417, "row": 1709, "zipf": 4.207538778}, "lemma": "fottersi", "list": "frequency", "pos": "verb", "rank": 1709, "raw": "fottersi"}
-{"context": {"freq_rank": 3418, "row": 1710, "zipf": 4.207120584}, "lemma": "colon", "list": "frequency", "pos": "noun", "rank": 1710, "raw": "cola"}
+{"context": {"freq_rank": 3418, "row": 1710, "zipf": 4.207120584}, "lemma": "cola", "list": "frequency", "pos": "noun", "rank": 1710, "raw": "cola"}
 {"context": {"freq_rank": 3419, "row": 1711, "zipf": 4.206911335}, "lemma": "considerare", "list": "frequency", "pos": "verb", "rank": 1711, "raw": "considerare"}
 {"context": {"freq_rank": 3421, "row": 1712, "zipf": 4.206701986}, "lemma": "agio", "list": "frequency", "pos": "noun", "rank": 1712, "raw": "agio"}
 {"context": {"freq_rank": 3427, "row": 1713, "zipf": 4.20586358}, "lemma": "onestamente", "list": "frequency", "pos": "adv", "rank": 1713, "raw": "onestamente"}
@@ -10358,7 +10377,7 @@
 {"context": {"freq_rank": 5123, "row": 2493, "zipf": 3.985759688}, "lemma": "equilibrio", "list": "frequency", "pos": "noun", "rank": 2493, "raw": "equilibrio"}
 {"context": {"freq_rank": 5124, "row": 2494, "zipf": 3.985759688}, "lemma": "caramella", "list": "frequency", "pos": "noun", "rank": 2494, "raw": "caramella"}
 {"context": {"freq_rank": 5126, "row": 2495, "zipf": 3.985411277}, "lemma": "fascino", "list": "frequency", "pos": "noun", "rank": 2495, "raw": "fascino"}
-{"context": {"freq_rank": 5127, "row": 2496, "zipf": 3.985062586}, "lemma": "talo", "list": "frequency", "pos": "adj", "rank": 2496, "raw": "tale"}
+{"context": {"freq_rank": 5127, "row": 2496, "zipf": 3.985062586}, "lemma": "tale", "list": "frequency", "pos": "adj", "rank": 2496, "raw": "tale"}
 {"context": {"freq_rank": 5130, "row": 2497, "zipf": 3.985062586}, "lemma": "obbligato", "list": "frequency", "pos": "adj", "rank": 2497, "raw": "obbligato"}
 {"context": {"freq_rank": 5132, "row": 2498, "zipf": 3.984713615}, "lemma": "barare", "list": "frequency", "pos": "verb", "rank": 2498, "raw": "barare"}
 {"context": {"freq_rank": 5133, "row": 2499, "zipf": 3.984713615}, "lemma": "generazione", "list": "frequency", "pos": "noun", "rank": 2499, "raw": "generazione"}
@@ -13519,7 +13538,7 @@
 {"context": {"freq_rank": 3415, "row": 1707, "zipf": 4.208165315}, "lemma": "territorio", "list": "frequency-all", "pos": "noun", "rank": 1707, "raw": "territorio"}
 {"context": {"freq_rank": 3416, "row": 1708, "zipf": 4.207747724}, "lemma": "estremamente", "list": "frequency-all", "pos": "adv", "rank": 1708, "raw": "estremamente"}
 {"context": {"freq_rank": 3417, "row": 1709, "zipf": 4.207538778}, "lemma": "fottersi", "list": "frequency-all", "pos": "verb", "rank": 1709, "raw": "fottersi"}
-{"context": {"freq_rank": 3418, "row": 1710, "zipf": 4.207120584}, "lemma": "colon", "list": "frequency-all", "pos": "noun", "rank": 1710, "raw": "cola"}
+{"context": {"freq_rank": 3418, "row": 1710, "zipf": 4.207120584}, "lemma": "cola", "list": "frequency-all", "pos": "noun", "rank": 1710, "raw": "cola"}
 {"context": {"freq_rank": 3419, "row": 1711, "zipf": 4.206911335}, "lemma": "considerare", "list": "frequency-all", "pos": "verb", "rank": 1711, "raw": "considerare"}
 {"context": {"freq_rank": 3421, "row": 1712, "zipf": 4.206701986}, "lemma": "agio", "list": "frequency-all", "pos": "noun", "rank": 1712, "raw": "agio"}
 {"context": {"freq_rank": 3427, "row": 1713, "zipf": 4.20586358}, "lemma": "onestamente", "list": "frequency-all", "pos": "adv", "rank": 1713, "raw": "onestamente"}
@@ -14304,7 +14323,7 @@
 {"context": {"freq_rank": 5123, "row": 2493, "zipf": 3.985759688}, "lemma": "equilibrio", "list": "frequency-all", "pos": "noun", "rank": 2493, "raw": "equilibrio"}
 {"context": {"freq_rank": 5124, "row": 2494, "zipf": 3.985759688}, "lemma": "caramella", "list": "frequency-all", "pos": "noun", "rank": 2494, "raw": "caramella"}
 {"context": {"freq_rank": 5126, "row": 2495, "zipf": 3.985411277}, "lemma": "fascino", "list": "frequency-all", "pos": "noun", "rank": 2495, "raw": "fascino"}
-{"context": {"freq_rank": 5127, "row": 2496, "zipf": 3.985062586}, "lemma": "talo", "list": "frequency-all", "pos": "adj", "rank": 2496, "raw": "tale"}
+{"context": {"freq_rank": 5127, "row": 2496, "zipf": 3.985062586}, "lemma": "tale", "list": "frequency-all", "pos": "adj", "rank": 2496, "raw": "tale"}
 {"context": {"freq_rank": 5130, "row": 2497, "zipf": 3.985062586}, "lemma": "obbligato", "list": "frequency-all", "pos": "adj", "rank": 2497, "raw": "obbligato"}
 {"context": {"freq_rank": 5132, "row": 2498, "zipf": 3.984713615}, "lemma": "barare", "list": "frequency-all", "pos": "verb", "rank": 2498, "raw": "barare"}
 {"context": {"freq_rank": 5133, "row": 2499, "zipf": 3.984713615}, "lemma": "generazione", "list": "frequency-all", "pos": "noun", "rank": 2499, "raw": "generazione"}
