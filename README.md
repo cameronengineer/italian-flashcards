@@ -374,7 +374,8 @@ match the decks' names in Anki and on AnkiWeb exactly (`flashcards/decks.py`;
 `lists.toml` and `plan.toml` must use them). A deck is the pipeline's only when
 its name starts with that prefix. The `.apkg` files in `decks/` keep their old
 names (`italian_cils_a1.apkg`, `italian_verbs_learning_presente.apkg`, …),
-because the website and the GitHub release link to them.
+because the website and the GitHub release link to them. The four decks for one part
+of speech are published under English names (`italian_common_nouns.apkg`, …).
 
 Each tense has one deck, `Cam's Decks - Italiano Verbi <Tense>`. All are
 studied: Presente, Passato Prossimo, Futuro Semplice, Imperativo (con Lei, tu,

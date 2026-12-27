@@ -49,6 +49,16 @@ class BuildSiteTests(unittest.TestCase):
         for stem in ("italian_verbs_learning_presente", "italian_cils_a1"):
             self.assertEqual(site.public_stem(stem), stem)
 
+    def test_the_plural_you_comes_before_they(self):
+        prompts = ["they see", "y'all see", "we see", "he/she sees", "you see", "I see"]
+        self.assertEqual(sorted(prompts, key=site._person), prompts[::-1])
+
+    def test_the_decks_for_one_part_of_speech_have_english_names_on_the_site(self):
+        listed = {stem for _id, _title, _blurb, items in site.GROUPS for stem, _name, _desc in items}
+        self.assertEqual(site.public_stem("italian_sostantivi"), "italian_common_nouns")
+        self.assertLessEqual(set(site.PUBLIC_NAMES.values()), listed)
+        self.assertLessEqual({stem for stem, _italian in site.SAMPLES}, listed)
+
 
 if __name__ == "__main__":
     unittest.main()
