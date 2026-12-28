@@ -21,6 +21,7 @@ Each public deck is the original package with
 Only the packages the last run wrote are published (``decks/.exports.json``), never
 another file left in ``decks/``. A tense the site lists as ``…_more_tenses_…`` keeps
 that file name, which the site and old links use, whether it is dormant or learnt.
+The decks for one part of speech get English names (``PUBLIC_NAMES``).
 
 The film lists are examples-only since December 2026: they have no deck, so the
 site offers none, but their subtitle lines are published on purpose as examples
@@ -48,9 +49,16 @@ EXPORT_DIR = WEBSITE_DIR / "content" / "italian"
 # The textbook list is purged: its deck is never published and its tag never ships.
 PRIVATE_DECKS = {"italian_core_tutto_bene"}
 PRIVATE_TAGS = {"list::tutto-bene"}
+# Published under another name, which is also the deck page's address: never change one.
+PUBLIC_NAMES = {
+    "italian_sostantivi": "italian_common_nouns",
+    "italian_verbi_infinito": "italian_common_verbs",
+    "italian_aggettivi": "italian_common_adjectives",
+    "italian_avverbi": "italian_common_adverbs",
+}
 
 # Real cards shown on the page: (deck file stem, Italian field).
-SAMPLES = [('italian_cils_a1', 'il caffè'), ('italian_verbs_learning_presente', 'vedo'), ('italian_noun_phrases', 'il loro mondo'), ('italian_basics_numbers', 'undici'), ('italian_cils_a2', 'la fine'), ('italian_cils_b1', 'il passaggio'), ('italian_cils_b2', 'vestirsi'), ('italian_cognates', 'possibile'), ('italian_core_fluent_forever_625', 'il cane'), ('italian_frequency', 'la grazia'), ('italian_verbs_more_tenses_condizionale_passato', 'avremmo visto'), ('italian_verbs_more_tenses_condizionale_presente', 'vedrebbe'), ('italian_verbs_more_tenses_imperativo_con_noi', 'pensiamo'), ('italian_verbs_more_tenses_imperativo_con_voi', 'chiedete'), ('italian_verbs_learning_futuro_semplice', 'vedrai'), ('italian_verbs_learning_imperativo_con_lei', 'pensi'), ('italian_verbs_learning_imperativo_con_tu', 'chiedi'), ('italian_verbs_learning_imperfetto', 'vedevamo'), ('italian_verbs_learning_passato_prossimo', 'hanno visto'), ('italian_verbs_learning_presente_progressivo', 'stiamo vedendo')]
+SAMPLES = [('italian_cils_a1', 'il caffè'), ('italian_verbs_learning_presente', 'vedo'), ('italian_noun_phrases', 'il loro mondo'), ('italian_basics_numbers', 'undici'), ('italian_cils_a2', 'la fine'), ('italian_cils_b1', 'il passaggio'), ('italian_cils_b2', 'vestirsi'), ('italian_cognates', 'possibile'), ('italian_core_fluent_forever_625', 'il cane'), ('italian_frequency', 'la grazia'), ('italian_common_nouns', 'la notte'), ('italian_common_verbs', 'dormire'), ('italian_common_adjectives', 'felice'), ('italian_common_adverbs', 'spesso'), ('italian_verbs_more_tenses_condizionale_passato', 'avremmo visto'), ('italian_verbs_more_tenses_condizionale_presente', 'vedrebbe'), ('italian_verbs_more_tenses_imperativo_con_noi', 'pensiamo'), ('italian_verbs_more_tenses_imperativo_con_voi', 'chiedete'), ('italian_verbs_learning_futuro_semplice', 'vedrai'), ('italian_verbs_learning_imperativo_con_lei', 'pensi'), ('italian_verbs_learning_imperativo_con_tu', 'chiedi'), ('italian_verbs_learning_imperfetto', 'vedevamo'), ('italian_verbs_learning_passato_prossimo', 'hanno visto'), ('italian_verbs_learning_presente_progressivo', 'stiamo vedendo')]
 _FIELDS = ["Italian", "English", "Hint", "Labels", "Details", "Forms", "IPA", "Example", "Note", "Fact",
            "FactTitle", "Image", "Audio", "Recognition", "Production"]
 
@@ -165,8 +173,14 @@ GROUPS = [
     (
         "common",
         "Frequent words",
-        "Ranked by how often they appear in film and TV dialogue.",
-        [("italian_frequency", "Most common verbs & nouns", "Verbs and nouns from the SUBTLEX-IT frequency list.")],
+        "Chosen by how often they appear in film and TV dialogue. The first deck contains the other four, so take that one or just the parts you want.",
+        [
+            ("italian_frequency", "Most common words", "Nouns, verbs, adjectives and adverbs from the SUBTLEX-IT frequency list, all in one deck."),
+            ("italian_common_nouns", "Most common nouns", "Each with its article, gender and plural: la notte (night)."),
+            ("italian_common_verbs", "Most common verbs", "Verbs in the infinitive: dormire (to sleep). The tense decks below practise their forms."),
+            ("italian_common_adjectives", "Most common adjectives", "With their masculine, feminine and plural forms: felice (happy)."),
+            ("italian_common_adverbs", "Most common adverbs", "Small words that turn up everywhere: spesso (often)."),
+        ],
     ),
     (
         "verbs",
@@ -251,8 +265,8 @@ def _spread(rows: list, k: int) -> list:
 
 # Conjugations shown in full on each tense page, if the deck has them.
 _SHOWN_VERBS = ("vedere", "parlare")
-_PERSONS = ("I ", "you all ", "you ", "he/she ", "we ", "they ")
-_PERSON_ORDER = ("I ", "you ", "he/she ", "we ", "you all ", "they ")
+_PERSONS = ("I ", "y'all ", "you ", "he/she ", "we ", "they ")
+_PERSON_ORDER = ("I ", "you ", "he/she ", "we ", "y'all ", "they ")
 
 
 def _person(english: str) -> int:
@@ -311,6 +325,8 @@ def _preview(path: Path, stem: str | None = None) -> dict:
 
 def public_stem(stem: str) -> str:
     """The name a deck is published under: the one the site already links to."""
+    if stem in PUBLIC_NAMES:
+        return PUBLIC_NAMES[stem]
     listed = {s for _gid, _title, _blurb, items in GROUPS for s, _name, _desc in items}
     more = stem.replace("_dormant_", "_more_tenses_").replace("_learning_", "_more_tenses_")
     return more if more in listed or "_dormant_" in stem else stem
