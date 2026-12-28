@@ -13,7 +13,7 @@ Extras (./run.sh <name> …):
   learnt      Export every word you've graduated.
   leech       Suspend + tag cards you keep failing (--doctor: memory aids;
               --release: unsuspend and untag them all).
-  audit       Have Claude double-check finished cards.
+  audit       Every card through levels of review: reviewers, fixer, checker.
   review      What Claude flagged (information only; nothing is held back).
   share       Export cards as an .apkg for someone else.
   doctor      Health report: tools, settings and a data-quality census.
@@ -173,12 +173,14 @@ def cmd_plan(args) -> int:
 
 
 def cmd_apply(args) -> int:
-    from . import reconcile
+    from . import backup, reconcile
+    from .anki import invoke
 
     with closing(_conn()) as conn:
         from . import notes, lexicon
 
         notes.build(conn)
+        backup.before_anki(invoke("getActiveProfile"))
         plan = reconcile.run(conn, dry_run=False, allow_retire=not getattr(args, "keep_old", False))
         lexicon.export_jsonl(conn)
     return 2 if plan.rejected else 0
@@ -246,13 +248,7 @@ def cmd_leech(args) -> int:
 def cmd_audit(args) -> int:
     from .commands import audit
 
-    return audit.run(
-        decks=args.deck,
-        limit=args.limit,
-        workers=args.workers,
-        only_problems=args.only_problems,
-        out=args.out,
-    )
+    return audit.run(decks=args.deck, limit=args.limit, workers=args.workers, out=args.out)
 
 
 def cmd_review(args) -> int:
@@ -494,11 +490,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_leech)
 
-    sp = sub.add_parser("audit", help="AI review of notes.")
+    sp = sub.add_parser(
+        "audit", help="Every card through two reviewers, a fixer and a checker (Claude subscription)."
+    )
     sp.add_argument("--deck", action="append", metavar="DECK")
-    sp.add_argument("--limit", type=int, default=None)
+    sp.add_argument("--limit", type=int, default=None, help="review at most N words (a pilot)")
     sp.add_argument("--workers", type=int, default=None)
-    sp.add_argument("--only-problems", action="store_true")
     sp.add_argument("--out", type=Path, default=None)
     sp.set_defaults(func=cmd_audit)
 
@@ -519,9 +516,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     from .runtime import writer_lock
-    from .pool import STOP
+    from .pool import STOP, stop_on_hangup
 
     STOP.clear()
+    stop_on_hangup()
     try:
         for name in ("workers", "audio_workers", "per_deck", "words", "sentences", "threshold"):
             value = getattr(args, name, None)
@@ -541,6 +539,9 @@ def main(argv: list[str] | None = None) -> int:
             return args.func(args)
         with writer_lock():
             if args.cmd not in {"kaikki", "recovery", "run"}:  # run prepares its own database
+                from . import backup
+
+                backup.snapshot(f"before {args.cmd}")
                 with closing(_conn()):
                     pass
             return args.func(args)

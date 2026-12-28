@@ -25,7 +25,7 @@ from flashcards import (
     reconcile,
 )
 from flashcards.domain import Item, ListDef
-from flashcards.commands import audit, data_review, media, movie, share
+from flashcards.commands import data_review, media, movie, share
 from flashcards.util import md5_hex
 from .support import database, desired, lexeme
 
@@ -163,23 +163,6 @@ class DataContractTests(unittest.TestCase):
             notes.build(c)
         self.assertFalse(c.in_transaction)
         self.assertEqual(c.execute("SELECT count(*) FROM v4_notes").fetchone()[0], 1)
-
-    def test_audit_rejects_duplicate_missing_and_foreign_ids(self):
-        batch = [("a", "Italian::Test", {}), ("b", "Italian::Test", {})]
-        verdict = {
-            "id": "a",
-            "verdict": "pass",
-            "severity": 0,
-            "categories": [],
-            "issues": "",
-            "suggestion": "",
-        }
-        for ids in (("a", "a"), ("a",), ("a", "foreign")):
-            with self.assertRaises(ValueError):
-                audit._validated_verdicts(batch, {"cards": [{**verdict, "id": i} for i in ids]})
-        self.assertEqual(
-            set(audit._validated_verdicts(batch, {"cards": [verdict, {**verdict, "id": "b"}]})), {"a", "b"}
-        )
 
     def test_offline_census_is_read_only_and_contains_no_subtitle_text(self):
         c = database(self)
@@ -331,9 +314,12 @@ class OutputTests(unittest.TestCase):
             patch.object(cli, "_conn", return_value=c),
             patch.object(notes, "build"),
             patch.object(lexicon, "export_jsonl"),
+            patch("flashcards.anki.invoke", return_value="User 1"),
+            patch("flashcards.backup.before_anki") as backed_up,
             patch.object(reconcile, "run", return_value=reconcile.Plan(rejected=["vocab:x:0"])),
         ):
             self.assertEqual(cli.cmd_apply(SimpleNamespace(allow_retire=False)), 2)
+        backed_up.assert_called_once_with("User 1")
 
     def test_invalid_run_configuration_stops_before_work(self):
         from flashcards import backup

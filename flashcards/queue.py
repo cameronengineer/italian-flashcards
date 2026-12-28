@@ -5,8 +5,9 @@ for new roots, English prompts for verb forms, disambiguation hints for
 prompts several words share, and images — and records it in ``ai_jobs``
 in **study order** (deadline lists first). ``drain(conn)`` works through
 the queue in batches: Claude (``claude -p``) for text, Codex for images.
-Both wait out plan limits and resume by themselves; the queue survives
-interruptions, so ``flashcards work`` simply carries on next time.
+When one of them can't be reached, its jobs go back to the queue and are tried
+again later while the other carries on; the queue survives interruptions, so
+``flashcards work`` simply carries on next time.
 
 Builds never wait for the queue: cards are made from whatever is ready.
 """
@@ -14,6 +15,7 @@ Builds never wait for the queue: cards are made from whatever is ready.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from dataclasses import dataclass, field
 import threading
@@ -23,25 +25,27 @@ import tempfile
 import time
 import traceback
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from datetime import datetime
 
 from . import codex, kaikki, overrides, report, semantics
 from .db import transaction
 from .runtime import writer_lock
 from .validation import validate
 from .assets import record
-from .ai import AI, AIUnavailable, AIResponseError, LimitReached, gate, limit_reached
+from .ai import AI, AIUnavailable, AIResponseError, Gate, LimitReached, gate, limit_reached
 from .pool import STOP
 from .settings import settings
-from .facts import normalise as fact_key
+from .facts import normalise as fact_key, row_key as fact_row_key
 from .italian import definite_article, gives_away, with_article
-from .planning import study_order, full_form_verbs, verb_forms
-from .lexicon import film_examples, film_line_key, image_exists
+from .planning import CARD_ROOTS, study_order, full_form_verbs, verb_forms
+from .lexicon import film_examples, film_line_key, image_exists, tidy_line
 from .tasks import (
     CUE_CHECK,
     DISAMBIGUATE,
     FACT_CHECK,
     FILM_GLOSS,
+    FILM_LINE,
     LEXEME_ENRICH,
     NOUN_NUMBER,
     PHRASE_ENRICH,
@@ -59,33 +63,34 @@ DETERMINISTIC_POS = ("num", "letter")
 # ── Planning ───────────────────────────────────────────────────────────────
 
 
-# Payload fields that are not inputs: the dictionary version is already
-# reflected in the dictionary senses themselves. Fingerprinting it would
-# reopen every finished job after each dictionary rebuild.
-_VOLATILE = ("dictionary_version",)
-
-
 #: 2: the model is no longer part of a job's identity.
 #: 3: nor is the wording of the prompt or the answer schema (see ``_fingerprint``).
-FINGERPRINT_VERSION = "3"
+#: 4: nor are inputs the answer doesn't depend on (``JobKind.depends_on``).
+FINGERPRINT_VERSION = "4"
 
 
 def _fingerprint(kind: str, payload: dict) -> str:
-    """Hash of what a job is asked about: its inputs, its kind's ``version`` and
-    ``[ai] task_version`` (see ``_VOLATILE``).
+    """Hash of what a job is asked about: the inputs its answer depends on, its
+    kind's ``version`` and ``[ai] task_version``.
 
     Deliberately left out:
 
+    * what a correction or another list changes (``JobKind.depends_on``): Claude
+      is told a word's article, plural and film lines, but its finished answer
+      stays right when you or the audit correct them, or a new film uses the word;
     * the model — switching models only affects work still to do;
     * the prompt wording and the answer schema — fixing a typo in a rule must
       not reopen thousands of finished jobs. To redo one kind after a change
       that matters, bump its ``JobKind.version``; to redo everything (say with
       a stronger model), bump ``task_version`` in settings.toml.
     """
-    inputs = {k: v for k, v in payload.items() if k not in _VOLATILE}
     spec = KINDS[kind]
     if not spec.text:
-        return md5_hex(json.dumps(inputs, sort_keys=True))
+        return md5_hex(json.dumps(payload, sort_keys=True))
+    if callable(spec.depends_on):
+        inputs = spec.depends_on(payload)
+    else:
+        inputs = {k: payload.get(k) for k in spec.depends_on or payload}
     return md5_hex(
         json.dumps(
             {
@@ -100,9 +105,73 @@ def _fingerprint(kind: str, payload: dict) -> str:
     )
 
 
+def _word_question(payload: dict) -> dict:
+    """What a word's answer depends on: the word and its dictionary meanings.
+
+    Its article, gender, plural and forms follow from those (or were corrected),
+    and its lists only add examples."""
+    ids = payload.get("_meaning_ids", {})
+    candidates = payload.get("meaning_evidence", {}).get("candidates", [])
+    return {
+        "id": payload["id"],
+        "meanings": sorted(
+            c["glosses"] for c in candidates if ids.get(c["source_id"], "").startswith("dictionary:")
+        ),
+    }
+
+
+def _verb_question(payload: dict) -> dict:
+    """What the English of a verb's forms depends on: its meaning and which forms
+    there are, not how the Italian is spelled or which auxiliary it takes."""
+    return {
+        **{k: payload.get(k) for k in ("id", "meaning", "source_id")},
+        "usage": {k: v for k, v in (payload.get("usage") or {}).items() if k != "auxiliary"},
+        "forms": {tense: sorted(persons) for tense, persons in payload.get("forms", {}).items()},
+    }
+
+
+def _gloss_edited(before: dict, payload: dict) -> bool:
+    """Did a list the word was already in change its own English for it? (A list
+    added or taken out is no reason to ask again: the word has its answer.)"""
+    old, new = (p.get("_glosses") or {} for p in (before, payload))
+    return any(
+        set(old[l]) - set(new[l]) and set(new[l]) - set(old[l])  # not just a row more or less
+        for l in old.keys() & new.keys()
+    )
+
+
+def _fact_moved(before: dict, payload: dict) -> bool:
+    """Does a checked fact now belong to another word with its spelling (saggio: the
+    essay, then wise)? "Not about this word" was said of the other one. A corrected
+    article or meaning changes one of the two, another word both."""
+    return all(before.get(k) != payload[k] for k in ("italian", "meaning"))
+
+
+def _upgrade_fingerprints(conn, version: str | None) -> None:
+    """A new fingerprint formula: record every job's fingerprint again without reopening
+    it. They are made from the inputs stored with each job, so an input that changes
+    in the same run still counts. (Older versions' stored inputs can't be compared.)"""
+    jobs = conn.execute("SELECT id, kind, payload FROM ai_jobs WHERE fingerprint IS NOT NULL").fetchall()
+    conn.executemany(
+        "UPDATE ai_jobs SET fingerprint=? WHERE id=?",
+        [
+            (
+                _fingerprint(j["kind"], json.loads(j["payload"]))
+                if version == "3" and j["payload"] and j["kind"] in KINDS
+                else None,
+                j["id"],
+            )
+            for j in jobs
+        ],
+    )
+    conn.execute("INSERT OR REPLACE INTO metadata VALUES('fingerprint_version',?)", (FINGERPRINT_VERSION,))
+
+
 def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
-    fingerprint = _fingerprint(kind, payload)
     previous = conn.execute("SELECT * FROM ai_jobs WHERE kind=? AND subject=?", (kind, subject)).fetchone()
+    if previous and previous["status"] == "running":
+        return False  # its worker's until it is finished; the next plan compares its input
+    fingerprint = _fingerprint(kind, payload)
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     if previous is None:
         conn.execute(
@@ -110,7 +179,16 @@ def _enqueue(conn, kind, subject, priority, payload, *, reopen=False):
             (kind, subject, priority, encoded, fingerprint),
         )
         return True
-    changed = previous["fingerprint"] is not None and previous["fingerprint"] != fingerprint
+    also = KINDS[kind].reopens
+    changed = previous["fingerprint"] is not None and (
+        previous["fingerprint"] != fingerprint
+        or bool(
+            also
+            and previous["payload"]
+            and encoded != previous["payload"]
+            and also(json.loads(previous["payload"]), payload)
+        )
+    )
     # ``reopen`` revives finished work whose output went missing; it never
     # revives a failed job (that would retry it forever) — `retry` does that.
     revive = previous["status"] == "cancelled" or (reopen and previous["status"] == "done")
@@ -163,11 +241,7 @@ def plan(conn):
     planner asks for any more is cancelled."""
     stored = conn.execute("SELECT value FROM metadata WHERE key='fingerprint_version'").fetchone()
     if not stored or stored[0] != FINGERPRINT_VERSION:
-        # New fingerprint formula: re-record every job's fingerprint without reopening it.
-        conn.execute("UPDATE ai_jobs SET fingerprint=NULL")
-        conn.execute(
-            "INSERT OR REPLACE INTO metadata VALUES('fingerprint_version',?)", (FINGERPRINT_VERSION,)
-        )
+        _upgrade_fingerprints(conn, stored[0] if stored else None)
     generation_verbs = full_form_verbs(conn)
     p = _Planning(
         conn,
@@ -178,9 +252,7 @@ def plan(conn):
         selected=generation_verbs
         | {
             r[0]
-            for r in conn.execute(
-                "SELECT id FROM lexemes WHERE ignored IS NULL AND id IN (SELECT lexeme_id FROM list_items)"
-            )
+            for r in conn.execute(f"SELECT id FROM lexemes WHERE ignored IS NULL AND id IN ({CARD_ROOTS})")
         },
         senses={r[0] for r in conn.execute("SELECT DISTINCT lexeme_id FROM senses WHERE active=1")},
         dictionary=kaikki.version(),
@@ -192,7 +264,7 @@ def plan(conn):
         _plan_verb_prompts,
         _plan_mistake_images,
         _plan_cue_groups,
-        _plan_film_glosses,
+        _plan_film_lines,
         _plan_fact_checks,
         _plan_noun_numbers,
         _plan_cue_checks,
@@ -233,7 +305,8 @@ def _plan_words_and_images(conn, p: "_Planning") -> None:
         p.added,
         p.enqueue,
     )
-    for lx in conn.execute("SELECT * FROM lexemes WHERE id IN (SELECT lexeme_id FROM list_items)").fetchall():
+    # Words with cards only: a word that is just in a film (examples_only) gets no AI work.
+    for lx in conn.execute(f"SELECT * FROM lexemes WHERE id IN ({CARD_ROOTS})").fetchall():
         # An ignored word has no cards, but is asked again when the task changes
         # (a stronger model may disagree with a weaker one).
         if lx["id"] not in selected and not lx["ignored"]:
@@ -242,7 +315,12 @@ def _plan_words_and_images(conn, p: "_Planning") -> None:
         if lx["pos"] not in DETERMINISTIC_POS:
             kind = "phrase_enrich" if lx["pos"] == "phrase" else "lexeme_enrich"
             payload = (
-                {"id": lx["id"], "italian": lx["display"], "list_glosses": _list_glosses(conn, lx["id"])}
+                {
+                    "id": lx["id"],
+                    "italian": lx["display"],
+                    "list_glosses": _list_glosses(conn, lx["id"]),
+                    "_glosses": _glosses_by_list(conn, lx["id"]),
+                }
                 if kind == "phrase_enrich"
                 else _lexeme_payload(conn, lx)
             )
@@ -250,7 +328,8 @@ def _plan_words_and_images(conn, p: "_Planning") -> None:
             exists = conn.execute(
                 "SELECT status FROM ai_jobs WHERE kind=? AND subject=?", (kind, lx["id"])
             ).fetchone()
-            need = lx["id"] not in senses
+            # A noun set aside as "only the adjective" gets its card once a course teaches it.
+            need = lx["id"] not in senses or bool(lx["ignored"] and payload.get("taught_as_noun"))
             added[kind] += enqueue(
                 kind, lx["id"], pri, payload, reopen=bool(need and exists and exists[0] == "done")
             )
@@ -289,12 +368,31 @@ def _plan_verb_prompts(conn, p: "_Planning") -> None:
     for vid in generation_verbs:
         lx = conn.execute("SELECT * FROM lexemes WHERE id=?", (vid,)).fetchone()
         if lx["status"] == "ready" and vid not in unsettled and verb_forms(lx):
+            payload = _verb_payload(conn, lx)
             added["verb_prompts"] += enqueue(
                 "verb_prompts",
                 vid,
                 order.get(vid, 1 << 29),
-                _verb_payload(conn, lx),
+                payload,
+                reopen=not _verb_answer_stored(conn, vid, payload["source_id"]),
             )
+
+
+def _verb_answer_stored(conn, vid: str, source_id: str | None) -> bool:
+    """Whether the verb's prompts (or exclusions) are stored for the meaning the
+    cards use now. Cards only take prompts written for the active meaning, so a
+    finished job whose answer sits under an older meaning ID (a meaning
+    re-imported under a new ID) is reopened, or its form cards would wait forever."""
+    if source_id is None:
+        return True  # no meaning yet: nothing to match, and the job waits for one
+    return (
+        conn.execute(
+            "SELECT 1 FROM form_prompts WHERE lexeme_id=? AND source_id=? "
+            "UNION ALL SELECT 1 FROM form_exclusions WHERE lexeme_id=? AND source_id=? LIMIT 1",
+            (vid, source_id, vid, source_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def _plan_mistake_images(conn, p: "_Planning") -> None:
@@ -331,9 +429,13 @@ def _plan_cue_groups(conn, p: "_Planning") -> None:
             "AND status='done'"
         ).fetchall()
     )
-    compared = dict(
-        conn.execute("SELECT subject, updated_at FROM ai_jobs WHERE kind='disambiguate' AND status='done'")
-    )
+    compared, comparisons = {}, defaultdict(list)
+    for r in conn.execute(
+        "SELECT subject, payload, updated_at FROM ai_jobs WHERE kind='disambiguate' AND status='done'"
+    ):
+        compared[r["subject"]] = r["updated_at"]
+        job = json.loads(r["payload"] or "{}")
+        comparisons[job.get("prompt")].append((set(job.get("ids", [])), r["updated_at"]))
     for (prompt, _pos), words in groups.items():
         ids = sorted(w["lexeme_id"] for w in words)
         if len(words) < 2 or unsettled.intersection(ids):
@@ -348,17 +450,32 @@ def _plan_cue_groups(conn, p: "_Planning") -> None:
             ],
         }
         rewritten = subject in compared and any(finished.get(i, "") > compared[subject] for i in ids)
-        added["disambiguate"] += enqueue(
+        # A group that only lost a word (its meaning was corrected) keeps its hints.
+        smaller = subject not in compared and any(
+            group.issuperset(ids) and all(finished.get(i, "") <= at for i in ids)
+            for group, at in comparisons[prompt]
+        )
+        opened = enqueue(
             "disambiguate", subject, min(order.get(i, 1 << 30) for i in ids), payload, reopen=rewritten
         )
+        added["disambiguate"] += opened and not smaller
+        if smaller:
+            conn.execute(
+                "UPDATE ai_jobs SET status='done',updated_at=CURRENT_TIMESTAMP "
+                "WHERE kind='disambiguate' AND subject=?",
+                (subject,),
+            )
 
 
-def _plan_film_glosses(conn, p: "_Planning") -> None:
-    """Word-for-word English for the film line each card shows (one job per line)."""
+def _plan_film_lines(conn, p: "_Planning") -> None:
+    """For the film line each card shows (one job per line): whether its Italian
+    is sound, then its word-for-word English. A broken line is never shown again:
+    the next plan checks the word's next line."""
     order, selected, added, enqueue = p.order, p.selected, p.added, p.enqueue
     # Word-for-word English for the film line each card shows (one job per distinct
     # line). Every line is planned, so a task_version bump redoes the glosses too.
     glossed = {r[0] for r in conn.execute("SELECT key FROM film_glosses")}
+    checked = {r[0] for r in conn.execute("SELECT key FROM film_lines")}
     lines: dict[str, tuple[str, int]] = {}
     for lid, ctx in film_examples(conn).items():
         key = film_line_key(ctx["example"])
@@ -367,6 +484,11 @@ def _plan_film_glosses(conn, p: "_Planning") -> None:
             if key not in lines or pri < lines[key][1]:
                 lines[key] = (ctx["example"], pri)
     for key, (line, pri) in lines.items():
+        added["film_line"] += enqueue(
+            "film_line", key, pri, {"id": key, "italian": tidy_line(line)}, reopen=key not in checked
+        )
+        if key not in checked:
+            continue
         # reopen: a finished job whose gloss has gone missing is redone.
         added["film_gloss"] += enqueue(
             "film_gloss", key, pri, {"id": key, "italian": line}, reopen=key not in glossed
@@ -379,10 +501,11 @@ def _plan_fact_checks(conn, p: "_Planning") -> None:
     # Every fact shown on a card is checked once (again whenever its text changes).
     min_confidence = settings.facts.min_confidence
     checks = {}
+    own = {r[0] for r in conn.execute("SELECT word FROM word_facts WHERE word IN (SELECT id FROM lexemes)")}
     for lx in conn.execute(
         "SELECT id, lemma, display FROM lexemes WHERE ignored IS NULL AND id IN (SELECT lexeme_id FROM list_items)"
     ).fetchall():
-        key = fact_key(lx["lemma"])
+        key = lx["id"] if lx["id"] in own else fact_key(lx["lemma"])
         if lx["id"] in selected and lx["id"] not in unsettled and key not in checks:
             checks[key] = lx
     for f in conn.execute(
@@ -493,6 +616,27 @@ def _list_glosses(conn, lexeme_id: str) -> list[str]:
     return list(dict.fromkeys(glosses))
 
 
+def _glosses_by_list(conn, lexeme_id: str) -> dict[str, list[str]]:
+    """Each list's own English for a word, to notice when you edit it (``_gloss_edited``)."""
+    out: dict[str, list[str]] = {}
+    for list_id, payload in conn.execute(
+        "SELECT list_id, payload FROM source_observations WHERE lexeme_id=? ORDER BY list_id, row_key",
+        (lexeme_id,),
+    ):
+        gloss = (json.loads(payload).get("english") or "").strip()
+        if gloss:
+            out.setdefault(list_id, []).append(gloss)
+    return out
+
+
+def _taught_as_noun(conn, lexeme_id: str) -> bool:
+    """Does a course row teach this noun beside its adjective (il dolce, aggettivo - sostantivo)?"""
+    return any(
+        json.loads(r[0]).get("context", {}).get("taught_as_noun")
+        for r in conn.execute("SELECT payload FROM source_observations WHERE lexeme_id=?", (lexeme_id,))
+    )
+
+
 def _context_lines(conn, lexeme_id: str) -> list[str]:
     out = []
     for r in conn.execute(
@@ -573,6 +717,7 @@ def _lexeme_payload(conn, lx: sqlite3.Row) -> dict:
             "gender": lx["gender"],
             "meaning_evidence": {"candidates": candidates},
             "also_listed_as": also,
+            "taught_as_noun": _taught_as_noun(conn, lx["id"]),
             "plural": lx["plural"],
             "forms": json.loads(lx["forms_json"] or "{}"),
             "source_entry": entry.get("word") if entry else None,
@@ -581,6 +726,7 @@ def _lexeme_payload(conn, lx: sqlite3.Row) -> dict:
             "etymology": lx["etymology"],
             "etymology_source": lx["etymology_chain"],
             "_meaning_ids": meaning_ids,
+            "_glosses": _glosses_by_list(conn, lx["id"]),
         }.items()
         if v
     }
@@ -686,7 +832,7 @@ def _apply_lexeme(conn, word, model):
         conn.execute(
             "INSERT OR REPLACE INTO word_facts(word,has_fact,kind,fact,confidence,model) VALUES(?,?,?,?,?,?)",
             (
-                fact_key(lx["lemma"]),
+                fact_row_key(conn, lx["id"], lx["lemma"]),
                 has,
                 f.get("kind") if has else None,
                 f.get("text") if has else None,
@@ -724,6 +870,8 @@ def _ignored(conn, answer) -> str | None:
 
 
 def _check_word(payload, item):
+    if payload.get("taught_as_noun"):
+        item["ignore"] = False  # a course teaches it: it always has a card
     if item.get("ignore"):  # an ignored entry needs no card text
         item["senses"] = [s for s in item["senses"] if s["prompt"].strip()]
     elif not item["senses"] or any(not s["prompt"].strip() for s in item["senses"]):
@@ -765,6 +913,11 @@ def _check_film_gloss(payload, item):
         raise ValueError("Empty word-for-word gloss")
     if _letters("".join(w["it"] for w in item["words"])) != _letters(payload["italian"]):
         raise ValueError("Word-for-word gloss must cover every word of the line, in order")
+
+
+def _check_film_line(payload, item):
+    if not item["ok"] and not item["reason"].strip():
+        raise ValueError("A broken film line needs its reason")
 
 
 def _check_fact(payload, item):
@@ -877,6 +1030,7 @@ def _store_verb_prompts(conn, payload, item, model):
         "INSERT INTO form_prompts(lexeme_id,tense,person,english,source_id) VALUES(?,?,?,?,?)",
         [(item["id"], pr["tense"], pr["person"], pr["english"].strip(), source_id) for pr in item["prompts"]],
     )
+    overrides.apply_form_prompts(conn, item["id"])  # prompts the audit corrected stay corrected
 
 
 def _store_cue_group(conn, payload, item, model):
@@ -891,6 +1045,13 @@ def _store_film_gloss(conn, payload, item, model):
     conn.execute(
         "INSERT OR REPLACE INTO film_glosses(key, italian, words, model) VALUES(?,?,?,?)",
         (item["id"], payload["italian"], json.dumps(item["words"], ensure_ascii=False), model),
+    )
+
+
+def _store_film_line(conn, payload, item, model):
+    conn.execute(
+        "INSERT OR REPLACE INTO film_lines(key, italian, ok, reason, model) VALUES(?,?,?,?,?)",
+        (item["id"], payload["italian"], int(item["ok"]), item["reason"].strip() or None, model),
     )
 
 
@@ -1003,6 +1164,11 @@ class JobKind:
     check: object = None  # (payload, item): raise ValueError for an unusable answer
     store: object = None  # (conn, payload, item, model): write one answered item
     version: int = 1  # bump to have every job of this kind asked again
+    #: The inputs its answer depends on: a finished job is asked again only when one of
+    #: these changes. Payload keys, or a function of the payload; empty = all of them.
+    depends_on: object = ()
+    #: (last payload, payload) -> bool: a change that only shows by comparing the two.
+    reopens: object = None
 
     @property
     def text(self) -> bool:
@@ -1014,7 +1180,17 @@ KINDS: dict[str, JobKind] = {
     k.name: k
     for k in (
         JobKind(
-            "lexeme_enrich", "word", "words", 15, LEXEME_ENRICH, "words", "words", _check_word, _store_word
+            "lexeme_enrich",
+            "word",
+            "words",
+            15,
+            LEXEME_ENRICH,
+            "words",
+            "words",
+            _check_word,
+            _store_word,
+            depends_on=_word_question,
+            reopens=_gloss_edited,
         ),
         JobKind(
             "phrase_enrich",
@@ -1026,6 +1202,8 @@ KINDS: dict[str, JobKind] = {
             "phrases",
             _check_phrase,
             _store_phrase,
+            depends_on=("id",),
+            reopens=_gloss_edited,
         ),
         JobKind(
             "verb_prompts",
@@ -1037,6 +1215,7 @@ KINDS: dict[str, JobKind] = {
             "verbs",
             _check_verb_prompts,
             _store_verb_prompts,
+            depends_on=_verb_question,
         ),
         # Input is groups of words sharing a prompt; the answer is one entry per word.
         JobKind(
@@ -1049,6 +1228,18 @@ KINDS: dict[str, JobKind] = {
             "words",
             None,
             _store_cue_group,
+            depends_on=("prompt", "ids"),
+        ),
+        JobKind(
+            "film_line",
+            "film line check",
+            "line checks",
+            40,
+            FILM_LINE,
+            "lines",
+            "lines",
+            _check_film_line,
+            _store_film_line,
         ),
         JobKind(
             "film_gloss",
@@ -1071,6 +1262,8 @@ KINDS: dict[str, JobKind] = {
             "facts",
             _check_fact,
             _store_fact_check,
+            depends_on=("id", "fact"),
+            reopens=_fact_moved,
         ),
         JobKind(
             "noun_number",
@@ -1082,6 +1275,7 @@ KINDS: dict[str, JobKind] = {
             "nouns",
             _check_noun_number,
             _store_noun_number,
+            depends_on=("id", "english"),
         ),
         JobKind(
             "cue_check",
@@ -1093,6 +1287,7 @@ KINDS: dict[str, JobKind] = {
             "cues",
             _check_cue,
             _store_cue_check,
+            depends_on=("id", "english", "hint"),
         ),
         JobKind("image", "image", "images", 1),
     )
@@ -1123,7 +1318,7 @@ def _wave_text(wave) -> list[str]:
 
 
 def _label(conn, kind, jobs) -> str:
-    if kind == "film_gloss":
+    if kind in ("film_gloss", "film_line"):
         return report.plural(len(jobs), "line")
     if kind == "fact_check":
         return ", ".join(j["subject"] for j in jobs[:3]) + (f" +{len(jobs) - 3}" if len(jobs) > 3 else "")
@@ -1168,6 +1363,26 @@ def backlog(conn) -> dict:
     }
 
 
+def _gate(kind: str) -> Gate:
+    """The gate of the provider that does this kind of job."""
+    return codex.gate if kind == "image" else gate
+
+
+def out_of_reach(conn, *, images: bool) -> Gate | None:
+    """The provider worth waiting for: it can't be reached and its jobs could run
+    now. The one tried again first, or None. ``images``: this run may still make some."""
+    waiting = {
+        _gate(kind)
+        for (kind,) in conn.execute(
+            "SELECT DISTINCT kind FROM ai_jobs WHERE status='pending' "
+            "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now'))"
+        )
+        if (images and not (codex.stopped() or codex.logged_out) if kind == "image" else not limit_reached())
+    }
+    down = [g for g in waiting if g.retry_in() not in (None, math.inf)]
+    return min(down, key=Gate.retry_in, default=None)
+
+
 def _describe(conn, jobs) -> str:
     """'casa, cane, gatto +12' for a progress line."""
     names = []
@@ -1188,7 +1403,7 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     with lock:
         lx = conn.execute("SELECT * FROM lexemes WHERE id = ?", (job["subject"],)).fetchone()
         sense = conn.execute(
-            "SELECT prompt FROM senses WHERE lexeme_id = ? AND active=1 ORDER BY idx", (job["subject"],)
+            "SELECT prompt, hint FROM senses WHERE lexeme_id = ? AND active=1 ORDER BY idx", (job["subject"],)
         ).fetchone()
         hint = conn.execute(
             "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL", (job["subject"],)
@@ -1196,24 +1411,40 @@ def _run_image(job: sqlite3.Row, conn, lock) -> bool:
     if not lx:
         return False
     meaning = (sense[0] if sense else None) or (hint[0] if hint else None) or lx["lemma"]
-    dest = codex.generate(lx["image_key"] or lx["lemma"], lx["display"] or lx["lemma"], meaning, lx["pos"])
+    word = (lx["display"] or lx["lemma"], meaning, lx["pos"], sense["hint"] if sense else None)
+    dest = codex.generate(lx["image_key"] or lx["lemma"], *word)
     with lock:
         record(
             conn,
             dest,
             subject=lx["id"],
             kind="image",
-            spec={"prompt": codex.image_prompt(lx["display"] or lx["lemma"], meaning, lx["pos"])},
+            spec={"prompt": codex.image_prompt(*word)},
         )
         conn.commit()
     return True
 
 
+def images_wait(conn) -> str | None:
+    """'wait until 17:10 (ChatGPT's usage limit)' while the time Codex gave in an
+    earlier run is still to come: only one image is tried. None: ask as usual."""
+    row = conn.execute("SELECT value FROM metadata WHERE key='images_wait'").fetchone()
+    if not row:
+        return None
+    until = datetime.fromisoformat(json.loads(row[0])["until"]).astimezone()
+    now = datetime.now().astimezone()
+    if until <= now:
+        return None
+    clock = until.strftime("%H:%M" if until.date() == now.date() else "%a %d %b, %H:%M")
+    return f"wait until {clock} (ChatGPT's usage limit)"
+
+
 def drain(conn, *, kinds=None, max_batches=None, image_limit=None):
-    """Run bounded waves of provider calls; serialize every database write.
+    """Run Claude's batches in waves, with images beside them; serialize every database write.
 
     Plan between waves so newly ready dependencies can run in study order.
     ``max_batches`` counts calls, not waves. Images keep their per-run cap.
+    Never waits for a provider that can't be reached: returns when only its work is left.
     Returns kind → {"done", "failed"}.
     """
     if report.VERBOSE:
@@ -1223,10 +1454,20 @@ def drain(conn, *, kinds=None, max_batches=None, image_limit=None):
     return _Drain(conn, list(kinds or ORDER), max_batches, image_limit).run()
 
 
+#: Jobs that can start now; an image waits while another job draws the same file.
+_READY = (
+    "status='pending' AND (next_retry_at IS NULL OR next_retry_at<=datetime('now')) "
+    "AND (kind!='image' OR coalesce(json_extract(payload,'$.image_key'),'') NOT IN "
+    "(SELECT coalesce(json_extract(payload,'$.image_key'),'') FROM ai_jobs "
+    "WHERE kind='image' AND status='running'))"
+)
+
+
 class _Drain:
-    """One ``drain``: claim a wave of jobs in study order, run it on worker
-    threads, record each outcome, plan again, repeat. Workers share one SQLite
-    connection; every database write holds ``lock``."""
+    """One ``drain``: claim jobs in study order, run them on worker threads, record
+    each outcome, repeat. Claude works in waves, with a plan between them; an image
+    slot takes the next image as soon as it is free. Workers share one SQLite
+    connection: whoever uses it while they run holds ``lock``."""
 
     def __init__(self, conn, kinds, max_batches, image_limit):
         self.conn = conn
@@ -1235,9 +1476,11 @@ class _Drain:
         self.image_limit = image_limit  # None = no limit
         self.summary: dict[str, dict[str, int]] = {}
         self.available: list[str] = []  # kinds still worth claiming in this drain
+        self.finished: set[str] = set()  # kinds with an outcome since the last plan
         self.batch_no = 0
         self.images_started = 0
         self.images_failed_in_a_row = 0
+        self.probing = False  # ChatGPT's limit should still apply: one image at a time finds out
         self.lock = threading.Lock()
         self.client = AI(conn, self.lock)
         self.owner = uuid4().hex
@@ -1260,14 +1503,18 @@ class _Drain:
             conn.commit()
             self.plan("Planning", f" · up to {self.workers} concurrent batches")
             self.available = self.startable_kinds()
+            pool = ThreadPoolExecutor(max_workers=self.workers + self.image_slots)
+            gate.waits = codex.gate.waits = False
             try:
-                while self.available and self.room():
-                    wave = self.claim_wave()
-                    if not wave:
-                        break
-                    self.run_wave(wave)
-                    self.plan("Queue checkpoint · planning")
+                self.work_through(pool)
+            except BaseException:
+                STOP.set()
+                raise
             finally:
+                # Join before releasing ownership; interrupted subprocesses use
+                # STOP to terminate their process groups. No late DB publisher.
+                pool.shutdown(wait=True, cancel_futures=True)
+                gate.waits = codex.gate.waits = True
                 # Preserve completed transactions; only unfinished claims are released.
                 conn.rollback()
                 with transaction(conn):
@@ -1282,10 +1529,33 @@ class _Drain:
             )
         return self.summary
 
+    def work_through(self, pool) -> None:
+        running = {}  # future → (kind, jobs, number, label)
+        while True:
+            writing = any(kind != "image" for kind, *_ in running.values())
+            if self.finished - {"image"} and not writing and self.available and self.room():
+                self.plan("Queue checkpoint · planning")
+            for item in self.claim(list(running.values())):
+                running[pool.submit(self.work, *item)] = item
+            if not running:
+                break
+            # Wake up when a provider that can't be reached is due for its next try.
+            retries = [r for r in (gate.retry_in(), codex.gate.retry_in()) if r and r < math.inf]
+            for future in wait(running, min(retries, default=None), FIRST_COMPLETED).done:
+                self.record(future, *running.pop(future))
+        if self.finished:
+            self.plan("Queue checkpoint · planning")
+
     def plan(self, label: str, note: str = "") -> None:
         """Repair inputs and cancel premature/obsolete jobs before claiming."""
         started = time.monotonic()
-        plan(self.conn)
+        with self.lock:  # images may be running
+            try:
+                plan(self.conn)
+            except BaseException:
+                self.conn.rollback()  # a worker must not commit half a plan
+                raise
+        self.finished.clear()
         report.detail(f"  {label}: {time.monotonic() - started:.1f}s{note}")
 
     def room(self) -> bool:
@@ -1300,106 +1570,101 @@ class _Drain:
             report.detail("  Images skipped ([run] image_limit = 0; pass --images N to make some).")
         elif "image" in kinds and codex.stopped():
             kinds.remove("image")  # already said when it happened
-        elif "image" in kinds and not codex.logged_in():
-            kinds.remove("image")
-            report.line("images skipped: Codex is not logged in (run `codex login` once)")
+        elif "image" in kinds:
+            said, codex.logged_out = codex.logged_out, not codex.logged_in()
+            if codex.logged_out:
+                kinds.remove("image")
+                if not said:
+                    report.line(f"images skipped: {codex.LOGGED_OUT}")
+        if "image" in kinds:
+            self.probing = (until := images_wait(self.conn)) is not None
+            if until:
+                report.detail(f"  Images {until}; trying one.")
+            else:
+                self.forget_reset()
         return kinds
+
+    def forget_reset(self) -> None:
+        with self.lock, transaction(self.conn):
+            self.conn.execute("DELETE FROM metadata WHERE key='images_wait'")
 
     def stop_images(self) -> None:
         self.available = [k for k in self.available if k != "image"]
 
     # ── claiming ──────────────────────────────────────────────────────────
 
-    def claim_wave(self) -> list[tuple]:
-        """Up to ``workers`` Claude batches and ``image_slots`` images, in study
-        order, marked as running by this drain: [(kind, jobs, number, label)]."""
+    def claim(self, running) -> list[tuple]:
+        """Jobs for the free slots, in study order, marked as running by this drain:
+        [(kind, jobs, number, label)]. Claude's slots are free once its whole wave is
+        finished, an image's as soon as it is made."""
         conn = self.conn
-        wave = []
-        wave_kinds = list(self.available)
-        texts, image_keys = 0, set()  # Claude slots used; images in this wave
-        while wave_kinds and self.room():
-            if texts >= self.workers:
-                wave_kinds = [k for k in wave_kinds if k == "image"]
-            if "image" in wave_kinds and len(image_keys) >= self.image_slots:
-                wave_kinds.remove("image")
-            if not wave_kinds:
-                break
-            marks = ",".join("?" for _ in wave_kinds)
-            first = conn.execute(
-                f"SELECT * FROM ai_jobs WHERE status='pending' AND kind IN ({marks}) "
-                "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now')) "
-                "ORDER BY CASE kind WHEN 'disambiguate' THEN 1 ELSE 0 END, priority, CASE kind WHEN 'lexeme_enrich' THEN 0 "
-                "WHEN 'phrase_enrich' THEN 0 WHEN 'image' THEN 2 ELSE 1 END,id LIMIT 1",
-                wave_kinds,
-            ).fetchone()
-            if not first:
-                break
-            kind = first["kind"]
-            band_end = (first["priority"] // 100_000 + 1) * 100_000
-            if kind == "disambiguate":
-                band_end = 1 << 60  # compare ready words together after enrichment
-            with transaction(conn):
-                # Isolate a previously failed text job on its next attempt;
-                # one bad member must not keep poisoning the same whole batch.
-                size = 1 if first["attempts"] else settings.ai.batch_sizes.get(kind, BATCH[kind])
-                # Images made together must not share a destination file.
-                other_keys = sorted(image_keys) if kind == "image" else []
-                jobs = conn.execute(
-                    "SELECT * FROM ai_jobs WHERE status='pending' AND kind=? AND priority<? "
-                    "AND (attempts>0)=? "
-                    "AND (next_retry_at IS NULL OR next_retry_at<=datetime('now')) "
-                    + (
-                        "AND coalesce(json_extract(payload,'$.image_key'),'') NOT IN "
-                        f"({','.join('?' for _ in other_keys)}) "
-                        if other_keys
-                        else ""
+        drawing = sum(kind == "image" for kind, *_ in running)
+        texts = gate.slots(self.workers) if drawing == len(running) else 0
+        images = codex.gate.slots(self.image_slots) - drawing
+        if self.probing:
+            images = min(images, 1 - drawing)
+        if self.image_limit is not None:
+            images = min(images, self.image_limit - self.images_started)
+        if self.images_failed_in_a_row:  # no more at once than may still fail before images stop
+            images = min(images, settings.images.stop_after_failures - self.images_failed_in_a_row - drawing)
+        claimed = []
+        with self.lock:
+            while self.room():
+                kinds = [k for k in self.available if (images if k == "image" else texts) > 0]
+                marks = ",".join("?" for _ in kinds)
+                first = conn.execute(
+                    f"SELECT * FROM ai_jobs WHERE {_READY} AND kind IN ({marks}) "
+                    "ORDER BY CASE kind WHEN 'disambiguate' THEN 1 ELSE 0 END, priority, CASE kind WHEN 'lexeme_enrich' THEN 0 "
+                    "WHEN 'phrase_enrich' THEN 0 WHEN 'image' THEN 2 ELSE 1 END,id LIMIT 1",
+                    kinds,
+                ).fetchone()
+                if not first:
+                    break
+                kind = first["kind"]
+                if kind == "image" and image_exists(json.loads(first["payload"] or "{}").get("image_key")):
+                    # Made a moment ago for another word with the same picture.
+                    with transaction(conn):
+                        conn.execute(
+                            "UPDATE ai_jobs SET status='cancelled',error='no longer needed' WHERE id=?",
+                            (first["id"],),
+                        )
+                    continue
+                band_end = (first["priority"] // 100_000 + 1) * 100_000
+                if kind == "disambiguate":
+                    band_end = 1 << 60  # compare ready words together after enrichment
+                with transaction(conn):
+                    # Isolate a previously failed text job on its next attempt;
+                    # one bad member must not keep poisoning the same whole batch.
+                    size = 1 if first["attempts"] else settings.ai.batch_sizes.get(kind, BATCH[kind])
+                    jobs = conn.execute(
+                        f"SELECT * FROM ai_jobs WHERE {_READY} AND kind=? AND priority<? "
+                        "AND (attempts>0)=? ORDER BY priority,id LIMIT ?",
+                        (kind, band_end, bool(first["attempts"]), size),
+                    ).fetchall()
+                    conn.executemany(
+                        "UPDATE ai_jobs SET status='running',owner=?,started_at=CURRENT_TIMESTAMP WHERE id=?",
+                        [(self.owner, j["id"]) for j in jobs],
                     )
-                    + "ORDER BY priority,id LIMIT ?",
-                    (kind, band_end, bool(first["attempts"]), *other_keys, size),
-                ).fetchall()
-                conn.executemany(
-                    "UPDATE ai_jobs SET status='running',owner=?,started_at=CURRENT_TIMESTAMP WHERE id=?",
-                    [(self.owner, j["id"]) for j in jobs],
-                )
-            if not jobs:
-                wave_kinds.remove(kind)
-                continue
-            self.batch_no += 1
-            wave.append((kind, jobs, self.batch_no, _label(conn, kind, jobs)))
-            if kind == "image":
-                self.images_started += 1
-                image_keys.add(json.loads(jobs[0]["payload"] or "{}").get("image_key") or "")
-                if self.image_limit is not None and self.images_started >= self.image_limit:
-                    self.available.remove("image")
-                    wave_kinds.remove("image")
-            else:
-                texts += 1
-        return wave
+                self.batch_no += 1
+                claimed.append((kind, jobs, self.batch_no, _label(conn, kind, jobs)))
+                if kind == "image":
+                    self.images_started += 1
+                    images -= 1
+                else:
+                    texts -= 1
+        # Each Claude wave is announced, and the first images: not every refilled image
+        # slot, nor a try to see if an outage is over.
+        news = [item for item in claimed if _gate(item[0]).retry_in() is None]
+        if news and (self.batch_no == len(claimed) or any(kind != "image" for kind, *_ in news)):
+            report.line("asking " + " · ".join(_wave_text(news)) + " …")
+        return claimed
 
     # ── running ───────────────────────────────────────────────────────────
 
-    def run_wave(self, wave) -> None:
-        report.line("asking " + " · ".join(_wave_text(wave)) + " …")
-        # Planning is finished before threads start. Input updates, cache
-        # writes, result transactions and failure accounting share one lock.
-        pool = ThreadPoolExecutor(max_workers=self.workers + self.image_slots)
-        try:
-            futures = {pool.submit(self.work, *item): item for item in wave}
-            for future in as_completed(futures):
-                self.record(future, *futures[future])
-        except BaseException:
-            STOP.set()
-            raise
-        finally:
-            # Join before releasing ownership; interrupted subprocesses use
-            # STOP to terminate their process groups. No late DB publisher.
-            pool.shutdown(wait=True, cancel_futures=True)
-
     def work(self, kind, jobs, number, label):
-        """One batch, on a worker thread: (items done, seconds, seconds waiting for the provider)."""
+        """One batch, on a worker thread: (items done, seconds)."""
         conn, lock = self.conn, self.lock
         started = time.monotonic()
-        waited = gate.waited_seconds()
         if STOP.is_set():
             raise KeyboardInterrupt
         if kind == "lexeme_enrich":
@@ -1417,19 +1682,20 @@ class _Drain:
             done = 1
         else:
             done = _run_text_batch(self.client, kind, jobs, conn, lock)
-        return done, time.monotonic() - started, gate.waited_seconds() - waited
+        return done, time.monotonic() - started
 
     # ── outcomes ──────────────────────────────────────────────────────────
 
     def record(self, future, kind, jobs, number, label) -> None:
         counts = self.summary.setdefault(kind, {"done": 0, "failed": 0})
         try:
-            done, seconds, waited = future.result()
+            done, seconds = future.result()
         except codex.ImagesStopped as exc:
             # Not the job's fault: it goes back to the queue untouched.
             self.release(jobs)
             if "image" in self.available:
                 self.stop_images()
+                self.remember_reset(str(exc))
                 report.line(f"images     ■ stopped: {exc} — the rest are made by a later run")
                 report.event("images_stopped", reason=str(exc))
         except LimitReached as exc:
@@ -1440,15 +1706,23 @@ class _Drain:
                 report.event("claude_stopped", reason=str(exc))
         except AIUnavailable as exc:
             self.release(jobs)
-            report.line(f"{KIND_NAME[kind]:<8}… put back for later — {exc}")
+            _gate(kind).pause(exc)
             if kind == "image":
-                self.stop_images()
-            else:
-                self.available = [k for k in self.available if k == "image"]
+                self.images_started -= 1
         except Exception as exc:
             self.failed(kind, jobs, label, exc, counts)
         else:
-            self.succeeded(kind, jobs, label, done, seconds, waited, counts)
+            self.succeeded(kind, jobs, label, done, seconds, counts)
+
+    def remember_reset(self, reason) -> None:
+        """Keep the time Codex gave: until then later runs try only one image (``images_wait``)."""
+        until = codex.reset_time(reason)
+        if until:
+            with self.lock, transaction(self.conn):
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO metadata VALUES('images_wait',?)",
+                    (json.dumps({"until": until.isoformat(), "reason": reason}, ensure_ascii=False),),
+                )
 
     def release(self, jobs) -> None:
         with self.lock, transaction(self.conn):
@@ -1457,10 +1731,16 @@ class _Drain:
                 [(j["id"], self.owner) for j in jobs],
             )
 
-    def succeeded(self, kind, jobs, label, done, seconds, waited, counts) -> None:
+    def succeeded(self, kind, jobs, label, done, seconds, counts) -> None:
+        _gate(kind).resume()
         counts["done"] += done
+        self.finished.add(kind)
         if kind == "image":
             self.images_failed_in_a_row = 0
+            if self.probing:  # an image asked for after the limit was noted: it is over
+                self.probing = False
+                self.forget_reset()
+                report.line("images     ▶ ChatGPT makes images again — carrying on")
         with self.lock:  # workers share this connection
             left = self.conn.execute(
                 "SELECT count(*) FROM ai_jobs WHERE kind=? AND status IN ('pending','running')",
@@ -1468,9 +1748,7 @@ class _Drain:
             ).fetchone()[0]
         report.line(
             f"{KIND_NAME[kind]:<11}✓ {done:<4}{label[:34]:<34} "
-            f"{report.duration(max(0, seconds - waited)):>6}"
-            + (f" + {report.duration(waited)} provider wait" if waited >= 1 else "")
-            + f" · {count_label(kind, left)} left"
+            f"{report.duration(seconds):>6} · {count_label(kind, left)} left"
         )
         report.event(
             "batch_done",
@@ -1478,11 +1756,11 @@ class _Drain:
             jobs=[j["id"] for j in jobs],
             done=done,
             seconds=round(seconds, 3),
-            provider_wait_seconds=round(waited, 3),
         )
 
     def failed(self, kind, jobs, label, exc, counts) -> None:
         """Count the attempt against each failed job (called while handling ``exc``)."""
+        _gate(kind).resume()  # the provider was there: only this request went wrong
         errors = exc.failures if isinstance(exc, PartialBatchError) else {j["id"]: str(exc) for j in jobs}
         if isinstance(exc, (ValueError, AIResponseError)):
             # Claude answered, but not validly: a fresh run won't change that by itself
@@ -1507,6 +1785,7 @@ class _Drain:
             traceback=traceback.format_exc(),
             saved=getattr(exc, "done", 0),
         )
+        self.finished.add(kind)
         nfailed = len(errors)
         counts["failed"] += nfailed
         counts["done"] += getattr(exc, "done", 0)

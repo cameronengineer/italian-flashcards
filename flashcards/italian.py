@@ -41,11 +41,16 @@ ACCENTED_MONOSYLLABLES = {
     "può",
     "piè",
     "scià",
+    "riò",  # riavere
+    "rià",
 }
 
 
 def _monosyllabic(word: str) -> bool:
-    return len(re.findall(r"[aeiouàèéìíòóùú]+", word.lower())) <= 1
+    groups = re.findall(r"[aeiouàèéìíòóùú]+", word.lower())
+    # Two strong vowels side by side (a, e, o) are separate syllables: cioè and
+    # Noè have two, so their final accent stays (ciò, può and già have one).
+    return len(groups) <= 1 and not any(re.search(r"[aeoàèéòó]{2}", g) for g in groups)
 
 
 def normalise_spelling(text: str) -> str:
@@ -56,6 +61,7 @@ def normalise_spelling(text: str) -> str:
     standard too (perché); a final "ó"/"í"/"ú" is normalised to grave.
     """
     out = []
+    text = re.sub(r"\b([Dd])ì(?=['’])", r"\1i", text)  # di' (say!), short for dici: never dì'
     for word in re.split(r"(\W+)", text):
         chars = list(word)
         letters = [i for i, ch in enumerate(chars) if ch.isalpha()]
@@ -78,11 +84,18 @@ def plain(text: str) -> str:
 
 # ── Articles & friends ─────────────────────────────────────────────────────
 
-_LO_START = re.compile(r"^(s[^aeiouàèéìòù]|z|gn|ps|pn|x|y|i[aeiou])", re.I)
+#: French ch- sounds like sc-: lo chef, gli chef, dello champagne.
+_LO_START = re.compile(
+    r"^(s[^aeiouàèéìòù]|z|gn|ps|pn|x|y|i[aeiou]|(?:chef|champagne|chalet|chignon)\b)", re.I
+)
+
+
+#: Feminine loanwords said with their h, so nothing elides: la hall, una hall.
+_SPOKEN_H = {"hall", "holding", "hostess"}
 
 
 def _starts_vowel(word: str) -> bool:
-    return bool(word) and word[0].lower() in VOWELS + "h"
+    return bool(word) and word[0].lower() in VOWELS + "h" and word.lower() not in _SPOKEN_H
 
 
 def definite_article(word: str, gender: str, plural: bool = False) -> str:
@@ -92,7 +105,8 @@ def definite_article(word: str, gender: str, plural: bool = False) -> str:
             return "le"
         return "l'" if _starts_vowel(word) else "la"
     if plural:
-        return "gli" if (_starts_vowel(word) or _LO_START.match(word)) else "i"
+        gli = _starts_vowel(word) or _LO_START.match(word) or word in ("dei", "dèi")  # gli dei
+        return "gli" if gli else "i"
     if _starts_vowel(word):
         return "l'"
     return "lo" if _LO_START.match(word) else "il"
@@ -106,6 +120,38 @@ def indefinite_article(word: str, gender: str) -> str:
 
 def with_article(article: str, word: str) -> str:
     return f"{article}{word}" if article.endswith("'") else f"{article} {word}"
+
+
+#: Months take no article in Italian (a gennaio, gennaio è freddo).
+MONTHS = frozenset(
+    "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre".split()
+)
+#: Nouns a card shows without an article: the months, and internet (su internet).
+NO_ARTICLE = MONTHS | {"internet"}
+
+
+def noun_display(word: str, gender: str | None) -> str | None:
+    """How a card shows a noun: with its article (la casa); with both articles
+    when it is used for men and women (il/la collega, lo/la studente,
+    l'artista); a month without one (gennaio). None when the gender is unknown."""
+    if word.lower() in NO_ARTICLE:
+        return word
+    if gender in ("masculine", "feminine"):
+        return with_article(definite_article(word, gender), word)
+    if gender == "both":
+        m, f = definite_article(word, "masculine"), definite_article(word, "feminine")
+        return with_article(m, word) if m == f else f"{m}/{f} {word}"
+    return None
+
+
+def plural_display(plural: str, gender: str) -> str:
+    """How a card shows a plural: gli azzardi; for a noun used for men and women
+    with both articles (i/le clienti) or both forms (i turisti / le turiste)."""
+    if gender != "both":
+        return with_article(definite_article(plural, gender, True), plural)
+    m, _, f = plural.partition(" / ")
+    masculine, feminine = definite_article(m, "masculine", True), definite_article(f or m, "feminine", True)
+    return f"{masculine} {m} / {feminine} {f}" if f else f"{masculine}/{feminine} {m}"
 
 
 _PREP_BASE = {"di": "de", "a": "a", "da": "da", "in": "ne", "su": "su"}
@@ -188,6 +234,31 @@ def demonstrative_phrase(which: str, word: str, gender: str, plural: bool = Fals
     return with_article(form, word)
 
 
+# ── Adjectives ─────────────────────────────────────────────────────────────
+
+#: Adjectives the regular rule gets wrong (masculine, feminine, and their plurals).
+_ADJECTIVE_FORMS = {
+    **{owner: _POSSESSIVE[owner] for owner in ("mio", "tuo", "suo")},
+    "poco": ("poco", "poca", "pochi", "poche"),
+    "quello": ("quel/quello", "quella", "quei/quegli", "quelle"),
+    "nessuno": ("nessuno", "nessuna"),  # no plural
+    "entrambi": ("", "", "entrambi", "entrambe"),  # no singular
+}
+
+
+def adjective_forms(word: str) -> dict[str, str]:
+    """{'ms': ferito, 'fs': ferita, 'mp': feriti, 'fp': ferite} for an adjective the
+    dictionary has no entry for (participles, determiners), as in
+    ``kaikki.adjective_forms``; {} when a rule can't be sure (-co, -go and -io have
+    two plurals; ogni, ex and numbers don't change)."""
+    forms = _ADJECTIVE_FORMS.get(word)
+    if not forms:
+        if not re.search(r"[^cgi]o$", word) or any(word == number_words(n) for n in range(101)):
+            return {}
+        forms = tuple(word[:-1] + ending for ending in "oaie")
+    return {k: form for k, form in zip(("ms", "fs", "mp", "fp"), forms, strict=False) if form}
+
+
 # ── Verbs ──────────────────────────────────────────────────────────────────
 
 PERSONS = ("io", "tu", "lui_lei", "noi", "voi", "loro")
@@ -228,6 +299,122 @@ def progressive(gerund: str, person: str, reflexive: bool = False) -> str:
     return f"{pre}{STARE[i]} {gerund}"
 
 
+#: Infinitives with attached pronouns, by ending: the pronouns before each person's
+#: verb, and whether the participle agrees with "la" (l'ho smessa, me la sono presa).
+_CLITICS = {
+    "cela": (("ce la",) * 6, True),
+    "sela": (("me la", "te la", "se la", "ce la", "ve la", "se la"), True),
+    "sene": (("me ne", "te ne", "se ne", "ce ne", "ve ne", "se ne"), False),
+    "cene": (("ce ne",) * 6, False),
+    "la": (("la",) * 6, True),
+    "ne": (("ne",) * 6, False),
+    "ci": (("ci",) * 6, False),
+}
+
+
+def _clitic(infinitive: str) -> str | None:
+    """The pronouns on an infinitive: smetterla → la, andarsene → sene, lavarsi → None."""
+    if " " in infinitive:  # gettare perle ai porci
+        return None
+    return next((c for c in _CLITICS if infinitive.endswith("r" + c)), None)
+
+
+def _before(pronouns: str, verb: str) -> str:
+    """ce la + ho → ce l'ho; ci + è → c'è; se ne + è → se n'è; but ne ho, ci ho."""
+    last = pronouns.split()[-1]
+    elides = {"la": VOWELS + "h", "ci": "eè", "ne": "è" if " " in pronouns else ""}[last]
+    return f"{pronouns[:-1]}'{verb}" if verb[0] in elides else f"{pronouns} {verb}"
+
+
+def contracted(infinitive: str, form: str) -> str:
+    """A form of a verb with attached pronouns as it is written: Wiktionary's
+    "ci è" (esserci) and "ce la ho" (avercela) are c'è and ce l'ho."""
+    pronouns, _, verb = form.rpartition(" ")
+    if not _clitic(infinitive) or not pronouns.endswith(("la", "ci", "ne")):
+        return form  # no pronouns, or written already: me l'aspetto
+    return _before(pronouns, verb)
+
+
+def pair_compound(
+    infinitive: str, aux: str, mood: str, participle: str, person: str
+) -> tuple[str, str] | None:
+    """(display, audio) of a compound tense of farcela, andarsene, smetterla, metterci …;
+    None for a verb without such pronouns."""
+    clitic = _clitic(infinitive)
+    if not clitic:
+        return None
+    pronouns, with_la = _CLITICS[clitic]
+    i = PERSONS.index(person)
+    avere = aux == "avere" and clitic not in ("sela", "sene")  # me la sono presa, never ho
+    bare = plain_participle(participle, infinitive)
+    if with_la:
+        display = audio = f"{bare[:-1]}a"
+    elif avere:
+        display = audio = bare  # ne ho detto, ci ho messo
+    else:
+        display, audio = (f"{bare}/a", bare) if i < 3 else (f"{bare[:-1]}i/e", f"{bare[:-1]}i")
+    start = _before(pronouns[i], (AVERE if avere else ESSERE)[mood][i])
+    return f"{start} {display}", f"{start} {audio}"
+
+
+def pair_progressive(infinitive: str, gerund: str, person: str) -> str | None:
+    """ce la sto facendo, la sto smettendo; None for a verb without such pronouns."""
+    clitic = _clitic(infinitive)
+    if not clitic:
+        return None
+    i = PERSONS.index(person)
+    return f"{_CLITICS[clitic][0][i]} {STARE[i]} {gerund.removesuffix(clitic)}"
+
+
+#: One-syllable commands double the pronoun's consonant: dinne, vacci, falla.
+_SHORT_COMMANDS = {"dire": "di", "fare": "fa", "dare": "da", "stare": "sta", "andare": "va"}
+
+
+def plain_infinitives(infinitive: str) -> list[str]:
+    """What an infinitive with attached pronouns can be without them: dirne → dire
+    (porne → porre); [] for a verb without such pronouns."""
+    clitic = _clitic(infinitive)
+    stem = infinitive.removesuffix(clitic or "")
+    return [stem + "e", stem + "re"] if clitic else []
+
+
+def with_clitics(base: dict, plain: str, infinitive: str) -> dict:
+    """The conjugation (``kaikki.verb_info``) of an infinitive with attached pronouns,
+    from its plain verb's: dire → dirne (ne dico, dinne), mettere → mettercela."""
+    clitic = _clitic(infinitive)
+    pronouns, with_la = _CLITICS[clitic]
+    auxiliary = "essere" if clitic in ("sela", "sene") else "avere" if with_la else base["auxiliary"]
+
+    def attached(tense: str, person: str, form: str) -> str:
+        if not form.strip("-—"):
+            return form
+        i = PERSONS.index("lui_lei" if person == "Lei" else person)
+        if tense != "imperativo" or person == "Lei":
+            return contracted(infinitive, f"{pronouns[i]} {form}")
+        ending = pronouns[i].replace(" ", "")
+        if person == "tu" and plain in _SHORT_COMMANDS:
+            return _SHORT_COMMANDS[plain] + ending[0] + ending
+        return form + ending
+
+    return {
+        **base,
+        "auxiliary": auxiliary,
+        "reflexive": False,
+        **{k: base[k] + clitic if base[k] else None for k in ("past_participle", "gerund")},
+        "forms": {t: {p: attached(t, p, f) for p, f in ps.items()} for t, ps in base["forms"].items()},
+    }
+
+
+def plain_participle(participle: str, infinitive: str) -> str:
+    """lavatosi (lavarsi) → lavato, statoci (esserci) → stato; with la it agrees:
+    cavatosela (cavarsela) → cavata (me la sono cavata)."""
+    for clitic in (*_CLITICS, "si"):
+        if infinitive.endswith("r" + clitic) and participle.endswith(clitic):
+            bare = participle.removesuffix(clitic)
+            return bare[:-1] + "a" if clitic.endswith("la") else bare
+    return participle
+
+
 def strip_clitic(form: str, reflexive: bool) -> str:
     """lavatosi → lavato, lavandosi → lavando (Wiktionary attaches 'si')."""
     if reflexive and form.endswith("si") and len(form) > 4:
@@ -244,6 +431,69 @@ def conjugation_class(infinitive: str, presente_io: str | None) -> str:
     if inf.endswith("ire"):
         return "-ire (isc)" if (presente_io or "").endswith("isco") else "-ire"
     return "other"
+
+
+def _soften(stem: str, ending: str, are: bool) -> str:
+    """Stem + ending with the spelling that keeps the sound (cerco, cerchi; mangio, mangi)."""
+    if are and ending[0] in "ie":
+        if stem.endswith(("c", "g")):
+            return stem + "h" + ending
+        if stem.endswith("i") and (ending[0] == "i" or stem.endswith(("ci", "gi"))):
+            return stem[:-1] + ending
+    return stem + ending
+
+
+def irregularities(infinitive: str, info: dict) -> list[str]:
+    """What a learner must memorise about a verb's conjugation: "irregular" (the
+    present), else any of "irregular past participle" and "irregular future".
+    An -ire verb with -isc- (capisco) is regular, and says "-isc- verb".
+
+    Wiktionary's own flag is no use here: it marks credere and dormire too.
+    """
+    if clitic := _clitic(infinitive):  # mettercela is as regular as mettere: ce la metto → metto
+        info = {
+            **info,
+            "past_participle": (info.get("past_participle") or "").removesuffix(clitic),
+            "forms": {
+                tense: {p: re.split(r"[ ']", form)[-1] for p, form in persons.items()}
+                for tense, persons in info.get("forms", {}).items()
+            },
+        }
+        infinitive = infinitive.removesuffix(clitic) + "e"
+    inf = infinitive[:-2] + "e" if infinitive.endswith("rsi") else infinitive
+    present = info.get("forms", {}).get("presente", {})
+    if inf[-3:] not in ("are", "ere", "ire") or len(set(present.values())) < 5:  # nevica, accade
+        return ["irregular"] if info.get("irregular") else []
+    stem, are, isc = inf[:-3], inf.endswith("are"), False
+
+    def bare(form: str) -> str:
+        # scii, invii (stressed i) follow the same rule as mangi
+        return re.sub(r"^(mi|ti|si|ci|vi) ", "", form).replace("ii", "i")
+
+    def regular(endings: str) -> dict:
+        persons = ("io", "tu", "lui_lei", "noi", "voi", "loro")
+        return {p: bare(_soften(stem, e, are)) for p, e in zip(persons, endings.split(), strict=True)}
+
+    shown = {p: bare(present[p]) for p in present}
+    if are:
+        expected = [regular("o i a iamo ate ano")]
+    elif inf.endswith("ere"):
+        expected = [regular("o i e iamo ete ono")]
+    else:
+        expected = [regular("o i e iamo ite ono"), regular("isco isci isce iamo ite iscono")]
+        isc = shown == expected[1]
+    if shown not in expected:
+        return ["irregular"]
+    out = ["-isc- verb"] if isc else []
+    participle = strip_clitic(info.get("past_participle") or "", infinitive.endswith("si"))
+    usual = {"are": ("ato",), "ere": ("uto", "iuto"), "ire": ("ito",)}[inf[-3:]]
+    if participle.strip("-—") and participle not in {stem + u for u in usual}:
+        out.append("irregular past participle")
+    future = bare(info.get("forms", {}).get("futuro_semplice", {}).get("io", ""))
+    ending = "irò" if inf.endswith("ire") else "erò"
+    if future.strip("-—") and future not in {_soften(stem, ending, are), stem + ending}:  # scierò
+        out.append("irregular future")
+    return out
 
 
 # ── Numbers ────────────────────────────────────────────────────────────────
@@ -396,39 +646,22 @@ def cognate(italian: str, english: str) -> tuple[float, str | None]:
 
 
 def gives_away(english: str, italian: str, hint: str = "") -> bool:
-    """True when a card's English prompt or hint offers a look-alike of the Italian
-    answer next to a real translation ("priority", hint "precedence; right of way"
-    → la precedenza). A prompt that is itself the look-alike ("nation" → la
-    nazione, "calm" + hint "noun") is the natural translation and left alone."""
-
-    def pieces(text):
-        out = []
-        for top in re.split(r"[,;/](?![^()]*\))", text):
-            main = re.sub(r"\(.*?\)", "", top).strip()
-            if main:
-                out.append(main)
-            out += [
-                p.strip()
-                for inner in re.findall(r"\((.*?)\)", top)
-                for p in re.split(r"[,;/]", inner)
-                if p.strip()
-            ]
-        return out
-
+    """True when a card's hint offers a look-alike of the Italian answer that its
+    English doesn't ("priority", hint "precedence; right of way" → la precedenza).
+    The English itself is always the most natural translation, look-alike or not
+    (licence → la licenza): the user's choice."""
     it = plain(italian.lower())
 
-    def alike(piece):
-        for word in re.findall(r"[a-zA-Z]+", piece):
-            w = plain(word.lower())
-            if len(w) < 4:
+    def alike(text):
+        for word in re.findall(r"[a-zA-Z]+", plain(text.lower())):
+            if len(word) < 4:
                 continue
-            common = len(os.path.commonprefix([w, it]))
-            if (common >= 5 and common >= 0.6 * min(len(w), len(it))) or jaro(w, it) >= 0.85:
+            common = len(os.path.commonprefix([word, it]))
+            if (common >= 5 and common >= 0.6 * min(len(word), len(it))) or jaro(word, it) >= 0.85:
                 return True
         return False
 
-    prompt = [alike(p) for p in pieces(english)]
-    return (any(prompt) or any(alike(p) for p in pieces(hint))) and not all(prompt)
+    return alike(hint) and not alike(english)
 
 
 # ── Tokenising subtitle text ───────────────────────────────────────────────

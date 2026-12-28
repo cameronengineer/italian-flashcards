@@ -36,7 +36,7 @@ class AISettings:
     #: run carries on; the next run continues the work); "wait" = pause until it resets.
     on_limit: str = "stop"
     #: While Claude is unavailable (logged out, network down; usage limit with
-    #: ``on_limit = "wait"``) all AI work pauses and retries this often.
+    #: ``on_limit = "wait"``) its work is put back and tried again this often.
     unavailable_retry_minutes: float = 5
     #: Claude Code executable.
     claude_cli: str = "claude"
@@ -132,6 +132,12 @@ class BackupSettings:
 @dataclass(frozen=True)
 class AuditSettings:
     workers: int = 6
+    #: Fixer → checker rounds for one group of cards before its problems are left as doubts.
+    max_rounds: int = 3
+    #: Cards per reviewer call (a verb's conjugation is always one call of its own).
+    cards_per_call: int = 25
+    #: Review passes per run: each pass re-reviews the cards the previous one fixed.
+    passes: int = 3
     #: Hold back cards that failed `./run.sh audit` (off: audits are informational).
     block_failures: bool = False
 
@@ -216,7 +222,7 @@ def load(path: Path = SETTINGS_PATH) -> Settings:
         (s.images, ("codex_timeout", "compressed_max_px", "stop_after_failures")),
         (s.run, ("audio_workers", "compress_workers", "max_batches", "audio_stop_after_failures")),
         (s.backups, ("keep_last", "keep_anki")),
-        (s.audit, ("workers",)),
+        (s.audit, ("workers", "max_rounds", "cards_per_call", "passes")),
         (s.practice, ("words", "sentences")),
         (s.leech, ("threshold",)),
     ):

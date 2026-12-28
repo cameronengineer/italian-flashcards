@@ -11,10 +11,10 @@ import csv
 import random
 import re
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
-from . import srt
+from . import decks, srt
 from .italian import normalise_spelling, number_words, plain
 from .paths import INPUTS_DIR, PROJECT_ROOT
 from .domain import Item, ListDef
@@ -48,15 +48,33 @@ def load(path: Path = LISTS_PATH) -> list[ListDef]:
             "shareable",
             "image_policy",
             "max_drop_ratio",
+            "examples_only",
+            "decks_by_pos",
         }
         if set(d) - known - extra_keys:
             raise ValueError(f"lists.toml: unknown keys {sorted(set(d) - known - extra_keys)}")
         for key, _default, _pos in SUBTLEX_POS.values():
             if key in d and (type(d[key]) is not int or d[key] < 0):
                 raise ValueError(f"lists.toml: {key} must be a nonnegative integer")
-        for key in ("facts", "recognition_only", "disabled", "optional", "allow_empty", "shareable"):
+        for key in (
+            "facts",
+            "recognition_only",
+            "examples_only",
+            "disabled",
+            "optional",
+            "allow_empty",
+            "shareable",
+        ):
             if key in d and type(d[key]) is not bool:
                 raise ValueError(f"lists.toml: {key} must be boolean")
+        by_pos = d.get("decks_by_pos", {})
+        if not isinstance(by_pos, dict) or any(
+            not re.fullmatch(r"[a-z]+", str(pos)) or not isinstance(deck, str) or not decks.valid(deck)
+            for pos, deck in by_pos.items()
+        ):
+            raise ValueError(
+                f"lists.toml: decks_by_pos maps a part of speech (noun, verb, adj …) to a flat deck name starting {decks.PREFIX!r}"
+            )
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(d.get("id", ""))):
             raise ValueError("lists.toml: id must be a lowercase slug")
         if d.get("path") and not (INPUTS_DIR / d["path"]).resolve().is_relative_to(INPUTS_DIR.resolve()):
@@ -72,7 +90,7 @@ def load(path: Path = LISTS_PATH) -> list[ListDef]:
                 id=d["id"],
                 kind=d["kind"],
                 title=d.get("title", d["id"]),
-                deck=d.get("deck") or f"Italian::{d.get('title', d['id'])}",
+                deck=d.get("deck") or f"{decks.PREFIX}{d.get('title', d['id'])}",
                 path=(INPUTS_DIR / d["path"]) if d.get("path") else None,
                 type=d.get("type"),
                 pos=d.get("pos"),
@@ -118,7 +136,7 @@ class Conjugation:
     #: These go into Learning subdecks; the rest are Dormant (suspended).
     learning_tenses: tuple = DEFAULT_LEARNING_TENSES
     learning_imperative_persons: tuple = ("Lei", "tu")
-    deck: str = "Italian::Verbs"
+    deck: str = decks.VERBS
     #: Full form cards for irregular verbs plus the N most frequent verbs …
     full_forms_top: int = 120
     #: … up to this many verbs in all (verbs already in Anki always stay).
@@ -222,13 +240,9 @@ class Plan:
             conjugation.get("tenses", TENSES)
         ):
             raise ValueError("plan.toml: learning tenses must also be generated")
-        deck = conjugation.get("deck", "Italian::Verbs")
-        if (
-            not isinstance(deck, str)
-            or not deck.startswith("Italian::")
-            or any(not part.strip() for part in deck.split("::"))
-        ):
-            raise ValueError("plan.toml: conjugation.deck must be a named deck within Italian")
+        deck = conjugation.get("deck", decks.VERBS)
+        if not isinstance(deck, str) or not decks.valid(deck):
+            raise ValueError(f"plan.toml: conjugation.deck must be a flat name starting {decks.PREFIX!r}")
         for key in ("full_forms_top", "max_full_verbs"):
             if key in conjugation and (type(conjugation[key]) is not int or conjugation[key] < 0):
                 raise ValueError(f"plan.toml: {key} must be a nonnegative integer")
@@ -275,8 +289,8 @@ def validate(lists: list[ListDef]) -> list[str]:
         needs_file = l.kind != "numbers" or l.path is not None
         if needs_file and (l.path is None or not l.path.exists()) and not l.extras.get("optional"):
             errors.append(f"{l.id}: input file missing ({l.path})")
-        if not l.deck.startswith("Italian::"):
-            errors.append(f"{l.id}: deck {l.deck!r} should live under 'Italian::'")
+        if not decks.valid(l.deck):
+            errors.append(f"{l.id}: deck {l.deck!r} should be a flat name starting {decks.PREFIX!r}")
     known = {l.id for l in lists}
     for list_id, _by in load_plan().priority:
         if list_id not in known:
@@ -336,9 +350,16 @@ def article_gender(article: str | None) -> str | None:
 
 def _first_variant(text: str) -> str:
     """'bello/a/i/e' → 'bello'; 'lo studente/la studentessa' → 'lo studente';
-    'uno (1)' → 'uno'."""
+    'il/la collega' → 'il collega'; 'uno (1)' → 'uno'."""
     text = re.sub(r"\s*\([^)]*\)", "", text.split(" / ")[0])
+    text = re.sub(r"([ ']\w+)/(?:il|lo|la|gli|le|uno?|una) \S+", r"\1", text)
     return re.sub(r"/[^\s/]*", "", text).strip()
+
+
+#: One noun in both genders: 'lo studente/la studentessa', by their endings; not 'il duomo/la cattedrale', 'il pane/la pasta' or 'il libro/i libri'.
+_BOTH_GENDERS = re.compile(
+    r"(?:il|lo|uno?) (\w{2,})(?:[oe]?/(?:la|una) \1(?:a|essa|ina)|ore/(?:la|una) \1rice)"
+)
 
 
 def is_phrase(text: str) -> bool:
@@ -396,7 +417,7 @@ def _read_csv(l: ListDef) -> list[Item]:
                 Item(raw, lemma, "letter", english, display=raw, context={"variants": raw.split(" / ")})
             )
             continue
-        if is_phrase(raw) and not l.pos:
+        if is_phrase(raw) and not l.pos and not _BOTH_GENDERS.fullmatch(raw):
             out.append(Item(raw=raw, lemma=raw, pos="phrase", english=english, display=raw))
             continue
         variant = _first_variant(raw)
@@ -439,6 +460,10 @@ def _read_cils(l: ListDef) -> list[Item]:
                 context={"cils_function": r.get("function", "")},
             )
         )
+        # "dolce, il dolce, aggettivo - sostantivo, dessert": the noun is a word of its own.
+        uses = re.split(r"\s[-–]\s", r.get("function", ""))
+        if article and pos not in (None, "noun") and "noun" in map(cils_pos, uses[1:]):
+            out.append(replace(out[-1], pos="noun", context={**out[-1].context, "taught_as_noun": True}))
     return out
 
 

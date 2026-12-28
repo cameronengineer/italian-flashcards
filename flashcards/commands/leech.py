@@ -16,9 +16,12 @@ leech again only by failing again, not because of its old history.
 
 from __future__ import annotations
 
+from ..decks import matches
+
 import json
 import time
 
+from .. import backup
 from ..anki import chunks, invoke, quote
 from ..settings import settings
 from ..reconcile import owned_notes
@@ -36,6 +39,11 @@ STAT_KEYS = (
     "tagged_notes",
     "suspended_non_leech",
 )
+
+
+def _back_up() -> None:
+    """Anki, before this command changes it (the database was backed up at the start)."""
+    backup.before_anki(invoke("getActiveProfile"))
 
 
 def _owned():
@@ -61,7 +69,7 @@ def _mark_released(conn, cards) -> None:
 
 def _decks(deck: str | None, owned) -> list[str]:
     decks = {d for n in owned for d in n.decks}
-    return sorted(d for d in decks if deck is None or d == deck or d.startswith(deck + "::"))
+    return sorted(d for d in decks if deck is None or matches(d, deck))
 
 
 def _failures_at_tail(reviews: list[tuple[int, int]]) -> int:
@@ -81,7 +89,8 @@ def _process_deck(
     card_ids = [c for c in invoke("findCards", query=f"{quote(f'deck:{deck}')} -is:new") if c in owned]
     if not card_ids:
         return stats
-    cards = [c for chunk in chunks(card_ids) for c in invoke("cardsInfo", cards=chunk) if c]
+    fields = ["cardId", "queue", "type", "note"]
+    cards = [c for chunk in chunks(card_ids) for c in invoke("cardsInfo", cards=chunk, fields=fields) if c]
     history: dict[int, list[tuple[int, int]]] = {}
     released = released or {}
     for review in invoke("cardReviews", deck=deck, startID=0):
@@ -149,6 +158,8 @@ def run(
     threshold = threshold or settings.leech.threshold
     if dry_run:
         print("DRY RUN — no changes will be made to Anki.\n")
+    else:
+        _back_up()
     rows, totals = [], dict.fromkeys(STAT_KEYS, 0)
     errors = 0
     owned = _owned()
@@ -203,6 +214,7 @@ def release(*, deck: str | None = None, dry_run: bool = False) -> int:
         return 0
     if not notes:
         return 0
+    _back_up()
     with closing(connect()) as conn:
         # Recorded first: if Anki stops part-way, the next run still treats them as released.
         _mark_released(conn, cards)
@@ -238,14 +250,13 @@ def doctor(
 
     print_banner("leech doctor — memory aids for cards you keep failing")
     strip = lambda v: _html.unescape(_re.sub(r"<[^>]+>", " ", v or "")).strip()  # noqa: E731
-    owned = [
-        n for n in _owned() if deck is None or any(d == deck or d.startswith(deck + "::") for d in n.decks)
-    ]
+    owned = [n for n in _owned() if deck is None or any(matches(d, deck) for d in n.decks)]
     ids = {n.note_id for n in owned}
     chosen = [n for n in invoke("findNotes", query="tag:leech") if n in ids][:limit]
     if dry_run:
         print(f"  Would inspect {len(chosen)} owned leech notes")
         return 0
+    _back_up()
     notes = invoke("notesInfo", notes=chosen)
     with closing(connect()) as conn:
         cards = []

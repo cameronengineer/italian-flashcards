@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from . import quality
 
@@ -61,43 +61,18 @@ def language_direction_warning(italian, english):
     return len(left & en) >= 2 and len(right & it) >= 2 and len(left & it) < len(right & it)
 
 
-def audit_priority(conn, rows):
-    ambiguous = {key for g in collisions(rows) for key, _fields in g}
-    unusual = {
-        r[0]
-        for r in conn.execute(
-            "SELECT lexeme_id FROM senses WHERE active=1 AND (json_extract(features,'$.plural_gender') != json_extract(features,'$.singular_gender'))"
-        )
-    }
-
-    for row in conn.execute("SELECT id,gender,forms_json FROM lexemes WHERE pos='noun'"):
-        if any(
-            f.get("number") == "plural" and f.get("gender") and f["gender"] != row["gender"]
-            for f in json.loads(row["forms_json"] or "{}").get("noun_forms", [])
-        ):
-            unusual.add(row["id"])
-
-    def rank(row):
-        high_risk = (
-            row["key"] in ambiguous or row.get("card_type") == "form" or row.get("lexeme_id") in unusual
-        )
-        return (not high_risk, row.get("sort_order", 0), row["key"])
-
-    return sorted(rows, key=rank)
-
-
 def audit_coverage(conn):
-    audits = {r["natural_key"]: r for r in conn.execute("SELECT * FROM audits WHERE direction='note'")}
-    result = {"publishable": 0, "audited": 0, "unaudited": 0, "pass": 0, "warn": 0, "fail": 0}
-    for row in conn.execute("SELECT key,fields_json FROM v4_notes WHERE ready=1"):
+    """How many published cards the audit has reviewed as they read now, under the
+    current rules, and how those reviews ended. A card in several decks is reviewed
+    once and counts in each. Practice-mistake cards have no word and no audit."""
+    result = Counter(publishable=0, audited=0, unaudited=0)
+    for row in conn.execute("SELECT fields_json FROM v4_notes WHERE ready=1 AND lexeme_id IS NOT NULL"):
+        outcome = quality.audit_outcome(conn, json.loads(row["fields_json"]))
         result["publishable"] += 1
-        audit = audits.get(row["key"])
-        if audit and audit["card_hash"] == quality.note_hash(json.loads(row["fields_json"])):
-            result["audited"] += 1
-            result[audit["verdict"]] += 1
-        else:
-            result["unaudited"] += 1
-    return result
+        result["audited" if outcome else "unaudited"] += 1
+        if outcome:
+            result[outcome] += 1
+    return dict(result)
 
 
 def grammar_holds(conn):

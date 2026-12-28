@@ -24,6 +24,7 @@ from ..db import connect
 from ..kaikki import ATTRIBUTION
 from ..notes import CSS, FIELDS, MODEL_NAME, TEMPLATES
 from ..paths import DECKS_DIR
+from ..decks import export_stem
 from ..util import md5_hex, print_banner, slugify
 
 SHARE_MODEL_ID = 1944521999
@@ -45,9 +46,9 @@ def run(*, decks: list[str] | None = None, out: Path | None = None, include_priv
         sql = "SELECT * FROM v4_notes WHERE ready = 1"
         params: list = []
         if decks:
-            sql += " AND (" + " OR ".join("deck = ? OR deck LIKE ?" for _ in decks) + ")"
+            sql += " AND (" + " OR ".join("deck = ? OR deck LIKE ? OR deck LIKE ?" for _ in decks) + ")"
             for d in decks:
-                params += [d, d + "::%"]
+                params += [d, d + " %", d + "::%"]
         rows = conn.execute(sql + " ORDER BY deck, deck_order", params).fetchall()
         allowed = []
         for row in rows:
@@ -167,7 +168,12 @@ def export_decks(conn) -> dict:
         manifest = {}
     result = {"written": [], "unchanged": 0, "missing_media": 0, "archived": 0}
     current = {}
-    names = {name: slugify(name) for name in by_deck}
+    # File names stay what they were under the old "Italian::…" deck names: the
+    # website and the GitHub release link to them.
+    names = {
+        name: export_stem(name, dormant=any("fc::dormant" in r["tags"].split() for r in rows))
+        for name, rows in by_deck.items()
+    }
     for slug in set(names.values()):
         matches = [name for name, value in names.items() if value == slug]
         if len(matches) > 1:
@@ -237,9 +243,9 @@ def export_decks(conn) -> dict:
         }
         result["written"].append(out)
     # Archive obsolete generated packages, preserving all their embedded media.
+    # That includes the old file of a deck whose file name changed (a dormant
+    # tense that is now learnt): the website would publish it as a current deck.
     for name, previous in manifest.items():
-        if name in by_deck:
-            continue
         filename = (
             previous.get("filename", f"{slugify(name)}.apkg")
             if isinstance(previous, dict)
@@ -248,6 +254,8 @@ def export_decks(conn) -> dict:
         if Path(filename).name != filename or not filename.endswith(".apkg"):
             continue
         old = DECKS_DIR / filename
+        if any(entry.get("filename") == filename for entry in current.values()):
+            continue  # still in use, perhaps by a renamed deck
         if old.exists():
             archive = DECKS_DIR / "archive"
             archive.mkdir(exist_ok=True)

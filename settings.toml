@@ -17,7 +17,8 @@ concurrency = 4          # calls in flight at once
 # "wait" = pause until the limit resets, then carry on.
 on_limit = "stop"
 # Logged out / offline / overloaded (and the usage limit with on_limit = "wait"):
-# pause all AI work and retry every N minutes until it works again.
+# try Claude again every N minutes. Images, syncing and audio go on meanwhile; then
+# the run waits. The same goes for Codex.
 unavailable_retry_minutes = 5
 # Give up after this many minutes of waiting (0 = wait as long as it takes).
 max_unavailable_minutes = 0
@@ -85,11 +86,20 @@ drift_guard_ratio = 0.05
 keep_last = 10           # database backups: the newest 10 …
 keep_anki = 5            # … Anki collection backups: the newest 5 …
 keep_days = 14           # … and for both, the first backup of each of the last 14 days
-# Optional second copy outside the repo, e.g. "~/Library/Mobile Documents/com~apple~CloudDocs/flashcards-backups".
+# A second copy on another disk or a synced folder, e.g. "/Volumes/MyDisk/flashcards-backup": the
+# backups, the audio and the pictures. About 9 GB at first, then only what is new, at the end of
+# each run. A disk that isn't connected is skipped until the next run. "" = no second copy.
 mirror_dir = ""
 
 [audit]
-workers = 4              # Claude calls at once for `./run.sh audit` (at most [ai] concurrency)
+# `./run.sh audit`: every card goes through two reviewers (meaning/English and
+# Italian), a fixer and an independent checker, all on your Claude subscription.
+# Models: [ai] model, or per level in [ai.task_models] (audit_meaning,
+# audit_italian, audit_fix, audit_check, audit_warnings), e.g. audit_meaning = "sonnet".
+workers = 4              # groups of cards in flight at once (Claude calls stay within [ai] concurrency)
+max_rounds = 3           # fixer → checker rounds before a problem is left as a doubt
+cards_per_call = 25      # cards per reviewer call (a verb's conjugation is one call of its own)
+passes = 3               # each pass re-reviews the cards the previous pass fixed
 
 [practice]
 words = 50

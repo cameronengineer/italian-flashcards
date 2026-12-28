@@ -2,14 +2,16 @@
 
 ``codex exec`` runs non-interactively in a scratch directory with its
 built-in image generation; we ask it to save one PNG there, then copy it
-into ``media/images/<md5(image_key)>.png``. Plan limits and outages pause
-image work (the same wait-and-retry gate as Claude); text AI is unaffected.
-Existing images are never overwritten or deleted.
+into ``media/images/<md5(image_key)>.png``. Text AI is unaffected by its
+limits and outages. Existing images are never overwritten or deleted.
 
 A run makes as many images as the plan allows. When Codex says it can't make
 more (usage limit, credits used up, logged out), image work stops for the rest
 of the run (:func:`stopped`) instead of waiting; the remaining images are made
-by a later run. Network and server errors are still waited out.
+by a later run. Before the time Codex gave (:func:`reset_time`) a run tries one
+image and makes the rest only if that works: limits are sometimes lifted early.
+After a network or server error the queue does other work and tries again every
+few minutes, as it does for Claude (:class:`flashcards.ai.Gate`).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import tempfile
 import time
 import json
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PIL import Image
@@ -58,6 +61,12 @@ def stopped() -> str | None:
     return _stopped[0] if _stopped else None
 
 
+#: Codex was logged out at the last check. Unlike a stop, it is checked again every
+#: round: the check also fails when the Mac is only busy, and you may log in meanwhile.
+logged_out = False
+LOGGED_OUT = "Codex is not logged in (run `codex login` once)"
+
+
 def stop(reason: str) -> None:
     if not _stopped:
         _stopped.append(reason)
@@ -67,8 +76,37 @@ def _stop_reason(text: str) -> str | None:
     """The line of Codex's output that says it can't make more images, or None."""
     for line in reversed(text.splitlines()):
         if _STOP.search(line):
-            return " ".join(line.split())[:200]
+            return " ".join(line.split())[:300]
     return None
+
+
+#: "try again at 5:10 PM" (today) or "try again at Dec 25th, 2026 3:10 AM" (another
+#: day), in this Mac's time; or how long to wait: "try again in 4 days 2 hours".
+_RESETS_AT = re.compile(
+    r"try again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}:\d{2} [ap]m)\b", re.IGNORECASE
+)
+_RESETS_IN = re.compile(r"try again in ((?:\d{1,3} (?:day|hour|minute)s?\b[, ]*)+)", re.IGNORECASE)
+#: ChatGPT's longest limit is weekly: a time further away was misread.
+_LONGEST_WAIT = timedelta(days=7)
+
+
+def reset_time(message: str) -> datetime | None:
+    """When a usage-limit message says to try again, or None: no time in it, one that
+    has passed already, or one that can't be right."""
+    now = datetime.now()
+    if at := _RESETS_AT.search(message):
+        month, day, year, clock = at.groups()
+        date = f"{month} {day} {year}" if month else f"{now:%b %d %Y}"
+        try:
+            until = datetime.strptime(f"{date} {clock}", "%b %d %Y %I:%M %p")
+        except ValueError:
+            return None
+    elif span := _RESETS_IN.search(message):
+        parts = re.findall(r"(\d+) (day|hour|minute)", span[1].lower())
+        until = now + timedelta(**{unit + "s": int(n) for n, unit in parts})
+    else:
+        return None
+    return until.astimezone() if now < until <= now + _LONGEST_WAIT else None
 
 
 STYLE = (
@@ -89,7 +127,11 @@ def logged_in() -> bool:
     return out.returncode == 0 and "not logged in" not in text
 
 
-def image_prompt(italian: str, meaning: str, pos: str | None) -> str:
+def image_prompt(italian: str, meaning: str, pos: str | None, hint: str | None = None) -> str:
+    """What Codex is asked to draw: the English meaning, narrowed by the card's hint
+    (iron: metal; second: unit of time). Italian words that look English or have
+    other meanings (il water, la spina) must not decide the picture, nor the hint's
+    own words (language: specific tongue)."""
     style = STYLE
     if pos == "num":
         subject = f"the number {meaning}"
@@ -104,7 +146,14 @@ def image_prompt(italian: str, meaning: str, pos: str | None) -> str:
             f"the single letter {meaning} drawn as a friendly graphic is the only text allowed; no words, captions,",
         )
     else:
-        subject = f"the meaning described by this JSON data: {json.dumps({'italian': italian, 'meaning': meaning, 'pos': pos}, ensure_ascii=False)}"
+        word = {"meaning": meaning, "hint": hint, "italian": italian, "pos": pos}
+        data = json.dumps({k: v for k, v in word.items() if v}, ensure_ascii=False)
+        subject = (
+            f"the English meaning in this JSON data: {data}. Draw that meaning only. "
+            + ("The hint only tells which sense of it is meant: don't draw the hint. " if hint else "")
+            + "The Italian word is there for reference: never read it as an English word it looks like, "
+            "and ignore any other meanings it has"
+        )
         if pos in ("conj", "prep", "pron", "article", "adv", "intj", "phrase"):
             subject += " (an abstract idea: show a simple scene or symbol that suggests it)"
     return (
@@ -178,7 +227,13 @@ def _run(prompt: str, dest: Path, timeout: int) -> bool:
 
 
 def generate(
-    image_key: str, italian: str, meaning: str, pos: str | None, *, timeout: int | None = None
+    image_key: str,
+    italian: str,
+    meaning: str,
+    pos: str | None,
+    hint: str | None = None,
+    *,
+    timeout: int | None = None,
 ) -> Path:
     """Generate the image for ``image_key`` (skips if it already exists)."""
     dest = IMAGE_DIR / f"{md5_hex(image_key.strip())}.png"
@@ -188,7 +243,7 @@ def generate(
         return dest
     if stopped():
         raise ImagesStopped(stopped())
-    prompt = image_prompt(italian, meaning, pos)
+    prompt = image_prompt(italian, meaning, pos, hint)
     try:
         gate.call(lambda: _run(prompt, dest, timeout or settings.images.codex_timeout))
     except ImagesStopped as exc:
@@ -197,4 +252,13 @@ def generate(
     return dest
 
 
-__all__ = ["generate", "logged_in", "image_prompt", "stopped", "stop", "ImagesStopped", "AIUnavailable"]
+__all__ = [
+    "generate",
+    "logged_in",
+    "image_prompt",
+    "stopped",
+    "stop",
+    "reset_time",
+    "ImagesStopped",
+    "AIUnavailable",
+]
