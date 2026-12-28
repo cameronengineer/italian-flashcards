@@ -474,6 +474,7 @@ class _StaleReasons:
             or self._ignored(parts)
             or self._examples_only(parts)
             or self._left_list(parts)
+            or self._in_no_list(parts)
             or ("No longer a cognate card" if parts[0] == "cognate" else None)  # one card per word now
             or self._unused_number(parts)
             or self._unnatural_phrase(parts)
@@ -505,6 +506,18 @@ class _StaleReasons:
             return None
         listed = parts[2].partition("@")[2] or self.key_lists.get(parts[1])
         return f"No longer in list {listed}" if listed and listed not in self.memberships[parts[1]] else None
+
+    def _in_no_list(self, parts):
+        # Its last list gave the word up: a row was taken out, or is now read as another word.
+        if (
+            parts[0] in ("vocab", "phrase", "form", "nphrase", "cognate")
+            and len(parts) > 1
+            and self.listed
+            and parts[1] in self.key_lists
+            and parts[1] not in self.listed
+        ):
+            return "No longer in any list"
+        return None
 
     def _unnatural_phrase(self, parts):
         if parts[0] != "nphrase" or len(parts) < 4:

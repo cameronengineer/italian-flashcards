@@ -92,6 +92,24 @@ class StableKeyTests(unittest.TestCase):
         self.assertEqual(plan.retire_dependencies[2], ("vocab:x:0", "Recognition"))
         self.assertEqual(plan.keep_unmapped, 1)
 
+    def test_a_word_that_left_its_last_list_leaves_anki(self):
+        c = database(self)
+        lexeme(c)  # still in a list
+        lexeme(c, lid="y", lemma="colon")
+        current = self.note("vocab:x:0", 1, desired(c))
+        old = [
+            self.note(k, i) for i, k in enumerate(("vocab:y:0", "vocab:y:0@test", "nphrase:y:di:singular"), 2)
+        ]
+        unknown = self.note("vocab:z:0", 9)  # not a word this database knows: left alone
+        c.execute("UPDATE lexemes SET key_list='test'")
+        self.assertEqual(self.plan(c, [current, *old]).retire, [])
+        c.execute("DELETE FROM list_items WHERE lexeme_id='y'")
+        plan = self.plan(c, [current, *old, unknown])
+        self.assertEqual((plan.retire, plan.keep_unmapped), (old, 1))
+        self.assertEqual(set(plan.retirement_reasons.values()), {"No longer in any list"})
+        c.execute("DELETE FROM list_items")  # no list has been read: that says nothing
+        self.assertEqual(self.plan(c, [current, *old]).retire, [])
+
     def test_nothing_is_retired_while_the_stable_card_is_waiting(self):
         c = database(self)
         lexeme(c)
