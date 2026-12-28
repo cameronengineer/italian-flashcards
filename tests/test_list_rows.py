@@ -77,6 +77,19 @@ class ListRowTests(unittest.TestCase):
             },
         )
 
+    def test_a_course_row_showing_the_noun_teaches_it_beside_the_adjective(self):
+        for row, expected in {
+            "dolce,il dolce,aggettivo - sostantivo,dessert": [("dolce", "adj"), ("dolce", "noun")],
+            "aiuto,l'aiuto,interiezione - sostantivo,help": [("aiuto", "intj"), ("aiuto", "noun")],
+            # No article: the noun isn't what the row shows.
+            "giovane,giovane,aggettivo - sostantivo,young": [("giovane", "adj")],
+            "gelato,il gelato,sostantivo - aggettivo,ice cream": [("gelato", "noun")],
+        }.items():
+            with self.subTest(row=row):
+                items = self.read("cils", "italian_original,italian,function,english", row)
+                self.assertEqual([(i.lemma, i.pos) for i in items], expected)
+                self.assertEqual({i.raw for i in items}, {row.split(",")[1]})
+
     def test_every_function_the_course_lists_use(self):
         for function, pos in {
             "agg. - pron.": "adj",

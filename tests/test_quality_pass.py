@@ -174,6 +174,47 @@ class IgnoreTests(unittest.TestCase):
             kept = {**self.answer(), "senses": []}
             queue._validate_text_result("lexeme_enrich", [{"id": "x"}], [{"subject": "x"}], {"words": [kept]})
 
+    def test_a_noun_a_course_teaches_beside_its_adjective_is_never_ignored(self):
+        c = database(self)
+        for lid, lemma in (("x", "cieco"), ("y", "colon")):
+            lexeme(c, lid, lemma=lemma)
+
+        def replan(subject="x"):
+            with (
+                patch.object(queue, "_kaikki_entry", return_value=None),
+                patch.object(queue.kaikki, "version", return_value="v"),
+                patch.object(queue, "image_exists", return_value=True),
+            ):
+                queue.plan(c)
+            return c.execute(
+                "SELECT status, payload FROM ai_jobs WHERE kind='lexeme_enrich' AND subject=?", (subject,)
+            ).fetchone()
+
+        replan()
+        for lid in ("x", "y"):  # Claude has set both aside
+            queue._apply_lexeme(c, self.answer(id=lid, ignore=True, ignore_reason="Only the adjective."), "t")
+        c.execute("UPDATE ai_jobs SET status='done'")
+        self.assertEqual(replan()["status"], "done")
+        # The course now shows "il cieco, aggettivo - sostantivo".
+        row = {"english": "blind person", "context": {"taught_as_noun": True}}
+        c.execute(
+            "INSERT INTO source_observations VALUES('test','9','x','il cieco',?,'h','g')", (json.dumps(row),)
+        )
+        job = replan()
+        payload = json.loads(job["payload"])
+        self.assertEqual((job["status"], payload["taught_as_noun"]), ("pending", True))
+        self.assertEqual(replan("y")["status"], "done")  # no course teaches it
+        self.assertNotIn("taught_as_noun", json.loads(replan("y")["payload"]))
+        # Even if Claude would set it aside again, it has a card, and isn't asked a third time.
+        answer = self.answer(ignore=True, ignore_reason="Only the adjective.")
+        queue._check_word({"taught_as_noun": True}, answer)
+        queue._apply_lexeme(c, answer, "t")
+        self.assertIsNone(c.execute("SELECT ignored FROM lexemes WHERE id='x'").fetchone()[0])
+        c.execute("UPDATE ai_jobs SET status='done'")
+        self.assertEqual(replan()["status"], "done")
+        with self.assertRaisesRegex(ValueError, "Empty sense"):  # no text: asked again, not dropped
+            queue._check_word({"taught_as_noun": True}, {**answer, "ignore": True, "senses": []})
+
     def test_kept_answer_clears_an_earlier_ignore_and_your_edit_always_keeps_it(self):
         c = database(self)
         lexeme(c)

@@ -359,6 +359,8 @@ _IGNORE_RULE = (
     "other parts of speech this word has in the lists, e.g. the noun l'entrare when the verb "
     "entrare is listed). ignore_reason: one short sentence saying why (name the other card if "
     "that is the reason). Otherwise ignore=false and ignore_reason empty. When in doubt, keep it. "
+    "Never ignore a word with taught_as_noun: a course teaches this noun beside its adjective, so give "
+    "what the noun means (il cieco = blind person, not blind). "
     "Fill in every other field either way."
 )
 
