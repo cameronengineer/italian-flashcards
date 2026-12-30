@@ -8,6 +8,7 @@ carries the attribution; film example lines are left out of shared decks.
 from __future__ import annotations
 
 import json
+import sqlite3
 import re
 from contextlib import closing
 from pathlib import Path
@@ -63,6 +64,10 @@ def run(*, decks: list[str] | None = None, out: Path | None = None, include_priv
             ]
             if not include_private and (not lineage or any(not l.get("shareable", False) for l in lineage)):
                 continue
+            if not include_private:
+                fields = json.loads(row["fields_json"])
+                fields["Note"] = fields.get("Note", "").partition("💡 ")[0].removesuffix("<br>")
+                row = dict(row, fields_json=json.dumps(fields))
             allowed.append(row)
         rows = allowed
         generation = conn.execute("SELECT value FROM metadata WHERE key='source_generation'").fetchone()
@@ -135,7 +140,38 @@ def run(*, decks: list[str] | None = None, out: Path | None = None, include_priv
 # ── Your own deck files (written by every run) ─────────────────────────────
 
 
-def export_decks(conn) -> dict:
+def website_snapshot(source):
+    """Project the explicitly public sources before computing hints and examples.
+
+    Works on a disposable SQLite copy. Personal annotations never enter the
+    renderer and cannot leak into the Anki database's free pages or the ZIP.
+    """
+    from .. import notes
+    from ..coverage import census
+
+    require_current_notes(source)
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    source.backup(conn)
+    conn.execute("DELETE FROM mnemonics")
+    conn.execute("DELETE FROM mistakes")
+    conn.execute(
+        "DELETE FROM list_items WHERE list_id NOT IN (SELECT id FROM lists WHERE json_extract(settings,'$.public')=1)"
+    )
+    conn.execute("DELETE FROM lists WHERE coalesce(json_extract(settings,'$.public'),0)!=1")
+    conn.commit()
+    notes.build(conn)
+    coverage = census(conn)
+    if coverage["issues"] or coverage["frequency_difference"]:
+        raise ValueError(f"Unresolved presentation or membership errors: {list(coverage['issues'])}")
+    if conn.execute(
+        "SELECT 1 FROM v4_notes WHERE NOT ready OR card_type='mistake' OR lexeme_id NOT IN (SELECT lexeme_id FROM list_items)"
+    ).fetchone():
+        raise ValueError("Incomplete or private website content")
+    return conn
+
+
+def export_decks(conn, *, directory=None) -> dict:
     """``decks/<deck>.apkg`` for every deck with ready notes — a portable copy
     of everything the run publishes (film lines included). A deck's file is
     rebuilt only when its notes change. Returns {"written": [...], "unchanged": n,
@@ -145,7 +181,12 @@ def export_decks(conn) -> dict:
     through AnkiConnect); importing them into the same Anki profile would
     duplicate notes.
     """
+    from ..notes import BuildContext, signature as notes_signature
+
+    directory = directory or DECKS_DIR
     require_current_notes(conn)
+    generation = notes_signature(conn)
+    context = BuildContext(conn)
     model = genanki.Model(
         SHARE_MODEL_ID,
         MODEL_NAME,
@@ -156,10 +197,10 @@ def export_decks(conn) -> dict:
     )
     by_deck: dict[str, list] = {}
     for row in conn.execute("SELECT * FROM v4_notes WHERE ready = 1 ORDER BY deck, deck_order"):
-        if not reasons(conn, row["key"], row["lexeme_id"], json.loads(row["fields_json"])):
+        if not reasons(conn, row["key"], row["lexeme_id"], json.loads(row["fields_json"]), context=context):
             by_deck.setdefault(row["deck"], []).append(row)
-    DECKS_DIR.mkdir(exist_ok=True)
-    manifest_path = DECKS_DIR / ".exports.json"
+    directory.mkdir(exist_ok=True)
+    manifest_path = directory / ".exports.json"
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -180,7 +221,7 @@ def export_decks(conn) -> dict:
             for name in matches:
                 names[name] += "-" + md5_hex(name)[:8]
     for deck_name, rows in sorted(by_deck.items()):
-        out = DECKS_DIR / f"{names[deck_name]}.apkg"
+        out = directory / f"{names[deck_name]}.apkg"
         fields_of = {r["key"]: json.loads(r["fields_json"]) for r in rows}
         media = {img or snd for f in fields_of.values() for img, snd in _MEDIA.findall(" ".join(f.values()))}
         found = {m: locate(m) for m in sorted(media)}
@@ -189,7 +230,7 @@ def export_decks(conn) -> dict:
         # Never replace a complete package with one containing broken media.
         if missing:
             if deck_name in manifest:
-                current[deck_name] = manifest[deck_name]
+                current[deck_name] = {**manifest[deck_name], "complete": False}
             continue
         signature = md5_hex(
             json.dumps(
@@ -209,9 +250,10 @@ def export_decks(conn) -> dict:
             and previous.get("signature") == signature
             and previous.get("file_state") == output_state
             and output_state
+            and previous.get("sha256") == sha256_file(out)
         ):
             result["unchanged"] += 1
-            current[deck_name] = previous
+            current[deck_name] = {**previous, "generation": generation, "complete": True}
             continue
         deck = genanki.Deck(
             int(md5_hex(deck_name)[:8], 16) % (1 << 30) + (1 << 30),
@@ -239,6 +281,9 @@ def export_decks(conn) -> dict:
         current[deck_name] = {
             "filename": out.name,
             "signature": signature,
+            "complete": True,
+            "generation": generation,
+            "sha256": sha256_file(out),
             "file_state": [out.stat().st_size, out.stat().st_mtime_ns],
         }
         result["written"].append(out)
@@ -253,11 +298,11 @@ def export_decks(conn) -> dict:
         )
         if Path(filename).name != filename or not filename.endswith(".apkg"):
             continue
-        old = DECKS_DIR / filename
+        old = directory / filename
         if any(entry.get("filename") == filename for entry in current.values()):
             continue  # still in use, perhaps by a renamed deck
         if old.exists():
-            archive = DECKS_DIR / "archive"
+            archive = directory / "archive"
             archive.mkdir(exist_ok=True)
             old.replace(archive / f"{old.stem}-{uuid4().hex[:8]}.apkg")
             result["archived"] += 1

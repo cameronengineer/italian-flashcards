@@ -27,7 +27,30 @@ def references(conn):
     return refs
 
 
-def scan(conn, *, out=None, limit=None, rehash=False):
+def _source(path, provenance):
+    # The default compressed MP3 uses the original's filename. The original
+    # checksum cannot describe its compressed sibling.
+    if path.parent not in {paths.AUDIO_DIR_COMPRESSED, paths.IMAGE_DIR_COMPRESSED}:
+        return provenance.get(path.name, {})
+    image = path.parent == paths.IMAGE_DIR_COMPRESSED
+    original = (paths.IMAGE_DIR if image else paths.AUDIO_DIR) / (
+        path.stem.split(".")[0] + (".png" if image else ".mp3")
+    )
+    recipe = path.stem.partition(".")[2] or ("512q75" if image else "48k")
+    return {
+        "metadata": json.dumps(
+            {
+                "variant": "compressed",
+                "filename_spec": recipe,
+                "original": original.name,
+                "original_present": original.is_file(),
+                "original_recorded_checksum": provenance.get(original.name, {}).get("checksum"),
+            }
+        )
+    }
+
+
+def scan(conn, *, out=None, limit=None, rehash=False, decode_audio=False):
     """Checksums are reused only for unchanged size+mtime; --rehash verifies bytes again.
 
     Each file commits independently. Interruptions leave a resumable inventory.
@@ -40,6 +63,8 @@ def scan(conn, *, out=None, limit=None, rehash=False):
     out.parent.mkdir(parents=True, exist_ok=True)
     refs = references(conn)
     provenance = {r["filename"]: dict(r) for r in conn.execute("SELECT * FROM asset_manifest")}
+    if decode_audio:
+        import miniaudio
     stamp = datetime.now(timezone.utc).isoformat()
     with closing(sqlite3.connect(out)) as inventory:
         inventory.row_factory = sqlite3.Row
@@ -55,6 +80,7 @@ def scan(conn, *, out=None, limit=None, rehash=False):
                 continue
             relative = str(path.relative_to(root))
             current.add(relative)
+            source = _source(path, provenance)
             if path.is_symlink():
                 # Do not follow references outside the inventory root.
                 status, error, digest, size, modified = "symlink", "Not followed", None, 0, 0
@@ -70,6 +96,8 @@ def scan(conn, *, out=None, limit=None, rehash=False):
                     and previous["bytes"] == size
                     and previous["mtime_ns"] == modified
                     and previous["sha256"]
+                    and previous["status"] != "missing"
+                    and not (decode_audio and path.suffix.lower() == ".mp3")
                     and not rehash
                 ):
                     reused += 1
@@ -89,13 +117,18 @@ def scan(conn, *, out=None, limit=None, rehash=False):
                         status, error = "invalid", "Image decode/validation failed"
                     if metadata_file:
                         status, error = "metadata", ""
-                    expected = provenance.get(path.name, {}).get("checksum")
+                    if decode_audio and not metadata_file and path.suffix.lower() == ".mp3":
+                        try:
+                            if not miniaudio.mp3_read_s16(path.read_bytes()).samples:
+                                status, error = "invalid", "Empty MP3"
+                        except miniaudio.DecodeError:
+                            status, error = "invalid", "MP3 decode failed"
+                    expected = source.get("checksum")
                     expected = expected or (previous["sha256"] if previous else None)
                     if expected and digest != expected:
                         status, error = "changed", "Checksum differs from recorded generation"
                 except OSError as exc:
                     status, error, digest = "unreadable", str(exc), None
-            source = provenance.get(path.name, {})
             inventory.execute(
                 "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
@@ -137,13 +170,15 @@ def scan(conn, *, out=None, limit=None, rehash=False):
             "status": statuses,
             "missing_references": sorted(refs.keys() - found_names),
             "unreferenced_preserved": sum(Path(p).name not in refs for p in current),
-            "validation": "All file bytes hashed; images decoded; audio checksums verified, not full audio decoding",
+            "validation": "Checksums, images and MP3 decoding"
+            if decode_audio
+            else "Checksums and image validation",
         }
 
 
-def run(*, out=None, limit=None, rehash=False):
+def run(*, out=None, limit=None, rehash=False, decode_audio=False):
     with closing(sqlite3.connect(paths.DB_PATH.as_uri() + "?mode=ro", uri=True)) as conn:
         conn.row_factory = sqlite3.Row
-        result = scan(conn, out=out, limit=limit, rehash=rehash)
+        result = scan(conn, out=out, limit=limit, rehash=rehash, decode_audio=decode_audio)
     print(json.dumps(result, indent=2))
     return int(any(result["status"].get(s) for s in ("missing", "changed", "invalid", "unreadable")))

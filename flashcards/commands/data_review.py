@@ -147,6 +147,24 @@ def report(conn, *, check_media=True):
         "Review source language direction; loanwords/mixed text are allowed",
         swapped,
     )
+    from ..coverage import census
+
+    result["coverage"] = coverage = census(conn)
+    for code, keys in coverage["issues"].items():
+        finding(
+            code,
+            "warning",
+            len(keys),
+            "Check the displayed form, grammatical labels and source evidence",
+            keys,
+        )
+    finding(
+        "frequency_difference",
+        "error",
+        len(coverage["frequency_difference"]),
+        "Split and combined lists differ",
+        coverage["frequency_difference"],
+    )
     result["audit_coverage"] = content_review.audit_coverage(conn)
     result["grammar_holds"] = content_review.grammar_holds(conn)
     finding(

@@ -13,13 +13,14 @@
 #   numbers  ordered english,italian CSV of cardinal numbers
 #   movie    Italian subtitles (.srt) — see inputs/movies/<slug>/
 #
-# Optional per list: deck, type (the type pill), facts (default true),
+# Optional per list: deck, public (website opt-in), facts (default true),
 # recognition_only (default false), examples_only (default false: the list's
 # lines are used as examples on other decks' cards, but it has no cards or
 # deck of its own), decks_by_pos (a deck per part of speech: noun, verb,
 # adj …; the rest go to the list's deck), disabled.
 
 [[list]]
+public = true
 id = "eight-mountains"
 kind = "movie"
 optional = true
@@ -32,6 +33,7 @@ deck = "Cam's Decks - Italiano Movies Le otto montagne"
 recognition_only = true
 
 [[list]]
+public = true
 id = "benvenuti-al-sud"
 kind = "movie"
 optional = true
@@ -44,6 +46,7 @@ deck = "Cam's Decks - Italiano Movies Benvenuti al Sud"
 recognition_only = true
 
 [[list]]
+public = true
 id = "cils-a1"
 kind = "cils"
 title = "CILS A1"
@@ -51,6 +54,7 @@ path = "cils/cils_a1.csv"
 deck = "Cam's Decks - Italiano CILS A1"
 
 [[list]]
+public = true
 id = "cils-a2"
 kind = "cils"
 title = "CILS A2"
@@ -58,6 +62,7 @@ path = "cils/cils_a2.csv"
 deck = "Cam's Decks - Italiano CILS A2"
 
 [[list]]
+public = true
 id = "cils-b1"
 kind = "cils"
 title = "CILS B1"
@@ -65,6 +70,7 @@ path = "cils/cils_b1.csv"
 deck = "Cam's Decks - Italiano CILS B1"
 
 [[list]]
+public = true
 id = "cils-b2"
 kind = "cils"
 title = "CILS B2"
@@ -72,25 +78,28 @@ path = "cils/cils_b2.csv"
 deck = "Cam's Decks - Italiano CILS B2"
 
 [[list]]
+public = true
 id = "numbers"
 kind = "numbers"
 title = "Numbers"
 path = "italian_numbers.csv"
 deck = "Cam's Decks - Italiano Numeri"
-type = "number"
 facts = false
 # Number cards go into Anki without waiting for their picture; it's added once drawn.
 image_policy = "optional"
 
 [[list]]
+public = true
 id = "fluent-forever"
 kind = "csv"
 title = "Fluent Forever 625"
 path = "fluentforever/fluentforever_625.csv"
 deck = "Cam's Decks - Italiano Fluent Forever 625 Words"
-type = "core word"
+# Prefer the intended sense over a homonymous noun in the dictionary.
+pos_by_word = { due = "num", tre = "num", quattro = "num", cinque = "num", sei = "num", sette = "num", otto = "num", nove = "num", dieci = "num", ventuno = "num", ventidue = "num", camminare = "verb", "sì" = "adv", no = "adv", chiaro = "adj" }
 
 [[list]]
+public = true
 id = "frequency"
 kind = "subtlex"
 title = "Most frequent words"
@@ -106,14 +115,12 @@ adjective_limit = 800        # down to ~3.5 per million words ("imprevedibile")
 adverb_limit = 200           # down to "gravemente"
 
 [[list]]
+public = true
 id = "frequency-all"
 kind = "subtlex"
 title = "Most frequent words (all)"
 path = "freqdic/subtlex-it.cleaned.csv"
-# The same words as "frequency" (keep the limits equal), all in one deck: nouns,
+# The same words as "frequency", all in one deck: nouns,
 # verbs, adjectives and adverbs together, alongside the four decks above.
 deck = "Cam's Decks - Italiano Frequency"
-verb_limit = 1000
-noun_limit = 2000
-adjective_limit = 800
-adverb_limit = 200
+limits_from = "frequency"

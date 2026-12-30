@@ -11,7 +11,6 @@ class ListDef:
     title: str
     deck: str
     path: Path | None
-    type: str | None = None
     pos: str | None = None
     facts: bool = True
     recognition_only: bool = False

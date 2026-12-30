@@ -8,6 +8,7 @@ from pathlib import Path
 from dataclasses import replace
 from unittest.mock import patch
 
+from flashcards import job_planning
 from flashcards import ai, cli, codex, db, overrides, queue
 from .support import database, lexeme
 
@@ -121,9 +122,9 @@ class QueueRecoveryTests(unittest.TestCase):
             c.execute("INSERT INTO ai_jobs(kind,subject) VALUES('verb_prompts',?)", (lid,))
         c.commit()
         with (
-            patch.object(queue, "verb_forms", return_value={"presente": {"io": ("vado", "vado")}}),
+            patch.object(job_planning, "verb_forms", return_value={"presente": {"io": ("vado", "vado")}}),
             patch.object(queue, "full_form_verbs", return_value={"ready", "new"}),
-            patch.object(queue, "image_exists", return_value=True),
+            patch.object(job_planning, "image_exists", return_value=True),
         ):
             queue.plan(c)
         rows = {r["subject"]: r for r in c.execute("SELECT * FROM ai_jobs WHERE kind='verb_prompts'")}

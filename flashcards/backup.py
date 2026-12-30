@@ -102,25 +102,31 @@ def snapshot(reason: str = "", *, connection: sqlite3.Connection | None = None) 
 # ── A second copy on another disk ──────────────────────────────────────────
 
 
-def _copy_new(files, folder: Path) -> tuple[int, int]:
+def _copy_new(files, folder: Path, *, scrub=False) -> tuple[int, int]:
     """Copy the files ``folder`` doesn't have at the same size: (files, bytes).
     Each arrives under a temporary name, so a pulled cable leaves no half file
     that would later pass for a copy."""
     folder.mkdir(parents=True, exist_ok=True)
+    from .util import sha256_file
+
     have = {e.name: e.stat().st_size for e in os.scandir(folder) if e.is_file()}
     count = size = 0
     for path in files:
         length = path.stat().st_size
-        if have.get(path.name) == length:
+        if have.get(path.name) == length and (
+            not scrub or sha256_file(path) == sha256_file(folder / path.name)
+        ):
             continue
         part = folder / f".part.{path.name}"
         shutil.copy2(path, part)
+        if scrub and sha256_file(part) != sha256_file(path):
+            raise ValueError(f"Mirror checksum mismatch for {path.name}")
         part.replace(folder / path.name)
         count, size = count + 1, size + length
     return count, size
 
 
-def mirror() -> str | None:
+def mirror(*, scrub=False) -> str | None:
     """Bring ``backups.mirror_dir`` up to date: the database and Anki backups
     (kept as long as here) and every recording and picture (never removed; the
     compressed ones too, as some older pictures exist only like that). Returns what happened in a few words, or None if no folder is set.
@@ -135,8 +141,8 @@ def mirror() -> str | None:
     backups, cfg = paths.BACKUPS_DIR, settings.backups
     try:
         done = [
-            _copy_new(sorted(backups.glob(PATTERN)), root / "database"),
-            _copy_new(sorted((backups / "anki").glob("collection.*.zip")), root / "anki"),
+            _copy_new(sorted(backups.glob(PATTERN)), root / "database", scrub=scrub),
+            _copy_new(sorted((backups / "anki").glob("collection.*.zip")), root / "anki", scrub=scrub),
         ]
         for folder in (
             paths.AUDIO_DIR,
@@ -145,7 +151,7 @@ def mirror() -> str | None:
             paths.IMAGE_DIR_COMPRESSED,
         ):
             media = (p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
-            done.append(_copy_new(media, root / "media" / folder.name))
+            done.append(_copy_new(media, root / "media" / folder.name, scrub=scrub))
         for files, keep in (
             ((root / "database").glob(PATTERN), max(1, cfg.keep_last)),
             ((root / "anki").glob("collection.*.zip"), cfg.keep_anki),

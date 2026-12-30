@@ -3,6 +3,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from flashcards import job_planning
 from flashcards import lexicon, notes, queue
 from .support import database, lexeme
 
@@ -45,7 +46,7 @@ class FilmLineTests(unittest.TestCase):
         film_word(c, "a", "corsa")
         kinds = "SELECT kind FROM ai_jobs WHERE kind LIKE 'film%' AND status='pending'"
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
         ):
             queue.plan(c)
@@ -96,7 +97,7 @@ class FilmLineTests(unittest.TestCase):
         film_word(c, "b", "ottimo")  # same line, different word
         judge(c, LINE)
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
         ):
             queue.plan(c)
@@ -179,7 +180,7 @@ class VersionBumpTests(unittest.TestCase):
             ).fetchone()[0]
 
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
         ):
             queue.plan(c)
@@ -255,9 +256,9 @@ class ExamplesOnlyFilmTests(unittest.TestCase):
         self.c.execute("UPDATE lexemes SET ignored='not useful' WHERE id='y'")
         self.c.commit()
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
-            patch.object(queue, "image_exists", return_value=True),
+            patch.object(job_planning, "image_exists", return_value=True),
         ):
             queue.plan(self.c)
         subjects = {r[0] for r in self.c.execute("SELECT subject FROM ai_jobs")}

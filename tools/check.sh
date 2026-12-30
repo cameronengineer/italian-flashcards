@@ -1,17 +1,19 @@
 #!/bin/bash
-# Format the code, then run every test and the linter in Docker, at the same time.
+# Use --format to format first. Otherwise run every test and the linter in Docker, at the same time.
 # Only the code goes into the container: never the database, the media or the decks.
 # The code and the tests' files are kept in memory, so a full Docker disk can't fail them.
 set -eu
 cd "$(dirname "$0")/.."
 image=flashcards-checks
-docker="docker --context ${DOCKER_CONTEXT_NAME:-desktop-linux}"
+docker="docker --context desktop-linux"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 $docker build -q -t "$image" -f tools/Dockerfile . >/dev/null
-$docker run --rm -v "$PWD/flashcards:/app/flashcards" -v "$PWD/tests:/app/tests" \
-    "$image" ruff format -q flashcards tests
+if [ "${1:-}" = --format ]; then
+    $docker run --rm -v "$PWD/flashcards:/app/flashcards" -v "$PWD/tests:/app/tests" \
+        -v "$PWD/tools:/app/tools" "$image" ruff format -q flashcards tests tools
+fi
 
 # git's view of the working tree: tracked files plus new ones that aren't ignored.
 git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
@@ -25,7 +27,7 @@ run() {
 }
 run "python -m unittest discover -s tests -t ." >"$work/tests" 2>&1 &
 tests=$!
-run "ruff check . && ruff format --check flashcards tests" >"$work/lint" 2>&1 &
+run "ruff check . && ruff format --check flashcards tests tools" >"$work/lint" 2>&1 &
 lint=$!
 code=0
 wait $tests || code=1

@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["ruff==0.17.8"]
+dev = ["ruff==0.17.8", "miniaudio==1.73"]
 
 [project.scripts]
 flashcards = "flashcards.cli:main"

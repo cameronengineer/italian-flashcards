@@ -39,7 +39,7 @@ _ARTICLE = re.compile(r"^(?:(un'|l')(?=\w)|(gli|uno|una|il|lo|la|le|un|i)\s+(?=\
 def load(path: Path = LISTS_PATH) -> list[ListDef]:
     data = tomllib.loads(path.read_text(encoding="utf-8"))
     out = []
-    known = {"id", "kind", "title", "deck", "path", "type", "pos", "facts", "recognition_only", "disabled"}
+    known = {"id", "kind", "title", "deck", "path", "pos", "facts", "recognition_only", "disabled"}
     for d in data.get("list", []):
         extra_keys = {
             *(key for key, _default, _pos in SUBTLEX_POS.values()),
@@ -50,7 +50,35 @@ def load(path: Path = LISTS_PATH) -> list[ListDef]:
             "max_drop_ratio",
             "examples_only",
             "decks_by_pos",
+            "pos_by_word",
+            "limits_from",
+            "public",
         }
+        if "limits_from" in d:
+            base = next((l for l in out if l.id == d["limits_from"]), None)
+            if (
+                not base
+                or base.kind != "subtlex"
+                or d["kind"] != "subtlex"
+                or base.path != INPUTS_DIR / d["path"]
+            ):
+                raise ValueError("limits_from requires an earlier SUBTLEX list with the same source")
+            for key, default, _ in SUBTLEX_POS.values():
+                if key in d:
+                    raise ValueError("limits_from cannot be combined with explicit limits")
+                d[key] = base.extras.get(key, default)
+        if "pos_by_word" in d:
+            from .cards import TYPE_LABEL
+
+            hints = d["pos_by_word"]
+            if (
+                d["kind"] != "csv"
+                or not isinstance(hints, dict)
+                or any(
+                    not w.strip() or not isinstance(p, str) or p not in TYPE_LABEL for w, p in hints.items()
+                )
+            ):
+                raise ValueError("Expected a CSV pos_by_word table with known grammatical types")
         if set(d) - known - extra_keys:
             raise ValueError(f"lists.toml: unknown keys {sorted(set(d) - known - extra_keys)}")
         for key, _default, _pos in SUBTLEX_POS.values():
@@ -64,6 +92,7 @@ def load(path: Path = LISTS_PATH) -> list[ListDef]:
             "optional",
             "allow_empty",
             "shareable",
+            "public",
         ):
             if key in d and type(d[key]) is not bool:
                 raise ValueError(f"lists.toml: {key} must be boolean")
@@ -92,7 +121,6 @@ def load(path: Path = LISTS_PATH) -> list[ListDef]:
                 title=d.get("title", d["id"]),
                 deck=d.get("deck") or f"{decks.PREFIX}{d.get('title', d['id'])}",
                 path=(INPUTS_DIR / d["path"]) if d.get("path") else None,
-                type=d.get("type"),
                 pos=d.get("pos"),
                 facts=bool(d.get("facts", True)),
                 recognition_only=bool(d.get("recognition_only", False)),
@@ -406,34 +434,38 @@ def cils_pos(function: str) -> str | None:
 
 def _read_csv(l: ListDef) -> list[Item]:
     out = []
+    hints = l.extras.get("pos_by_word", {})
     for r in _rows(l.path):
         raw = r.get("italian", "")
         if not raw:
             continue
         english = r.get("english", "")
-        if l.pos == "letter":
+        pos = hints.get(raw, l.pos)
+        if pos == "letter":
             lemma = raw.split(" / ")[0].strip()
             out.append(
                 Item(raw, lemma, "letter", english, display=raw, context={"variants": raw.split(" / ")})
             )
             continue
-        if is_phrase(raw) and not l.pos and not _BOTH_GENDERS.fullmatch(raw):
+        if is_phrase(raw) and not pos and not _BOTH_GENDERS.fullmatch(raw):
             out.append(Item(raw=raw, lemma=raw, pos="phrase", english=english, display=raw))
             continue
         variant = _first_variant(raw)
-        article, word = split_article(variant) if not l.pos or l.pos == "noun" else (None, variant)
+        article, word = split_article(variant) if not pos or pos == "noun" else (None, variant)
         bare = word.strip("!¡?¿.,;: ")
         out.append(
             Item(
                 raw=raw,
                 lemma=bare,
-                pos=l.pos or ("noun" if article else None),
+                pos=pos or ("noun" if article else None),
                 english=english,
                 gender=article_gender(article),
-                display=raw if l.pos in ("intj", "letter") else None,
+                display=raw if pos in ("intj", "letter") else None,
                 context={"variants": raw.split(" / ")} if "/" in raw else {},
             )
         )
+    if unknown := set(hints) - {item.raw for item in out}:
+        raise ValueError(f"{l.id}: pos_by_word entries absent from source: {sorted(unknown)}")
     return out
 
 

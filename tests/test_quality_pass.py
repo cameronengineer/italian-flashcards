@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from flashcards import job_planning
 from flashcards import card_audit, notes, overrides, queue, reconcile, semantics, srt
 from flashcards import lists
 from .support import database, desired, lexeme
@@ -39,7 +40,7 @@ class PersonTests(unittest.TestCase):
         verb(c, SIX)
         lx = c.execute("SELECT * FROM lexemes").fetchone()
         with patch.object(
-            queue,
+            job_planning,
             "verb_forms",
             side_effect=lambda lx, sense: {
                 t: {p: (f, f) for p, f in ps.items()}
@@ -65,7 +66,9 @@ class PersonTests(unittest.TestCase):
         verb(c, ["lui_lei", "loro"])
         lx = c.execute("SELECT * FROM lexemes").fetchone()
         with patch.object(
-            queue, "verb_forms", side_effect=lambda lx, sense: {"presente": {p: ("f", "f") for p in SIX}}
+            job_planning,
+            "verb_forms",
+            side_effect=lambda lx, sense: {"presente": {p: ("f", "f") for p in SIX}},
         ):
             payload = queue._verb_payload(c, lx)
         self.assertEqual(set(payload["forms"]["presente"]), {"lui_lei", "loro"})
@@ -181,9 +184,9 @@ class IgnoreTests(unittest.TestCase):
 
         def replan(subject="x"):
             with (
-                patch.object(queue, "_kaikki_entry", return_value=None),
+                patch.object(job_planning, "_kaikki_entry", return_value=None),
                 patch.object(queue.kaikki, "version", return_value="v"),
-                patch.object(queue, "image_exists", return_value=True),
+                patch.object(job_planning, "image_exists", return_value=True),
             ):
                 queue.plan(c)
             return c.execute(
@@ -233,9 +236,9 @@ class RegenerationTests(unittest.TestCase):
         overrides.save_senses(self.c, "x", [{"prompt": "house"}], "claude:test")
         self.c.commit()
         self.patches = [
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
-            patch.object(queue, "image_exists", return_value=True),
+            patch.object(job_planning, "image_exists", return_value=True),
             patch.object(notes, "image_exists", return_value=True),
         ]
         for p in self.patches:
@@ -267,7 +270,7 @@ class RegenerationTests(unittest.TestCase):
         meanings = {"candidates": [{"source_id": "m1", "glosses": ["a new meaning"]}]}
         real = queue._lexeme_payload
         with patch.object(
-            queue,
+            job_planning,
             "_lexeme_payload",
             lambda conn, lx: {
                 **real(conn, lx),
@@ -294,7 +297,7 @@ class RegenerationTests(unittest.TestCase):
                 "_glosses": glosses,
                 "list_glosses": [g for given in glosses.values() for g in given],
             }
-            with patch.object(queue, "_lexeme_payload", return_value=payload):
+            with patch.object(job_planning, "_lexeme_payload", return_value=payload):
                 return queue.plan(self.c)["lexeme_enrich"]
 
         plan({"a": ["house"]})
@@ -345,8 +348,8 @@ class PayloadTests(unittest.TestCase):
             "observations": [],
         }
         with (
-            patch.object(queue.semantics, "evidence", return_value=evidence),
-            patch.object(queue, "_kaikki_entry", return_value=None),
+            patch.object(job_planning.semantics, "evidence", return_value=evidence),
+            patch.object(job_planning, "_kaikki_entry", return_value=None),
         ):
             payload = queue._lexeme_payload(c, c.execute("SELECT * FROM lexemes").fetchone())
         seen = queue._model_view(payload)
@@ -475,9 +478,9 @@ class CardContentTests(unittest.TestCase):
         )
         self.c.commit()
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
-            patch.object(queue, "image_exists", return_value=True),
+            patch.object(job_planning, "image_exists", return_value=True),
         ):
             queue.plan(self.c)
             job = self.c.execute("SELECT * FROM ai_jobs WHERE kind='fact_check'").fetchone()
@@ -797,7 +800,7 @@ class NounNumberTests(unittest.TestCase):
 
     def answer(self, number, english=""):
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
         ):
             queue.plan(self.c)
@@ -851,7 +854,7 @@ class CueCheckTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         with (
-            patch.object(queue, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
+            patch.object(job_planning, "_lexeme_payload", side_effect=lambda conn, lx: {"id": lx["id"]}),
             patch.object(queue.kaikki, "version", return_value="v"),
         ):
             queue.plan(c)

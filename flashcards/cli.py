@@ -272,7 +272,9 @@ def cmd_doctor(args):
 def cmd_media_inventory(args):
     from . import media_inventory
 
-    return media_inventory.run(out=args.out, limit=args.limit, rehash=args.rehash)
+    return media_inventory.run(
+        out=args.out, limit=args.limit, rehash=args.rehash, decode_audio=args.decode_audio
+    )
 
 
 def cmd_recovery(args):
@@ -345,6 +347,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--out", type=Path)
     sp.add_argument("--limit", type=int)
     sp.add_argument("--rehash", action="store_true")
+    sp.add_argument(
+        "--decode-audio", action="store_true", help="Decode MP3s with the development dependencies"
+    )
     sp.set_defaults(func=cmd_media_inventory)
     sp = sub.add_parser("recovery", help="Create, verify, or restore an authoritative recovery bundle.")
     sp.add_argument("action", choices=["create", "verify", "restore"])

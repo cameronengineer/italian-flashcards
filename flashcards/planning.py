@@ -45,35 +45,70 @@ def study_order(conn: sqlite3.Connection, *, with_knowledge: bool = True) -> dic
     return {lid: value + (100_000_000 if lid in known else 0) for lid, value in out.items()}
 
 
-def known_roots(conn):
-    # Recognition of a vocabulary/phrase sense is evidence of movie comprehension.
-    # Form/noun-drill mastery and production are intentionally distinct skills.
-    active = {
-        f"{'phrase' if r['pos'] == 'phrase' else 'vocab'}:{r['lexeme_id']}:{r['idx']}": r["lexeme_id"]
-        for r in conn.execute(
-            "SELECT s.lexeme_id,s.idx,l.pos FROM senses s JOIN lexemes l ON l.id=s.lexeme_id "
-            "WHERE s.active=1 AND s.idx=(SELECT min(s2.idx) FROM senses s2 "
-            "WHERE s2.lexeme_id=s.lexeme_id AND s2.active=1)"
-        )
+def recognition_sources(conn):
+    """Map each live recognition copy to its root and current primary meaning."""
+    from .semantics import PRIMARY
+
+    meanings = {
+        lid: (idx, source)
+        for lid, idx, source in conn.execute(f"SELECT lexeme_id,idx,source_id FROM senses s WHERE {PRIMARY}")
     }
-    # notes.vocab_and_phrases gives only the first active sense a Recognition
-    # card, combining the answers there. Secondary senses are Production-only.
-    # Numbers and letters have no senses table row but do have recognition notes.
-    for row in conn.execute(
-        "SELECT n.key,n.lexeme_id FROM v4_notes n JOIN lexemes l ON l.id=n.lexeme_id "
-        "WHERE l.pos IN ('num','letter') AND json_extract(n.fields_json,'$.Recognition')='1'"
+    copies = {}
+    memberships = set(
+        map(
+            tuple,
+            conn.execute(
+                "SELECT i.lexeme_id,i.list_id FROM list_items i JOIN lists l ON l.id=i.list_id WHERE coalesce(json_extract(l.settings,'$.examples_only'),0)=0"
+            ),
+        )
+    )
+    for key, lid, pos, home in conn.execute(
+        "SELECT n.key,n.lexeme_id,l.pos,l.key_list FROM v4_notes n JOIN lexemes l ON l.id=n.lexeme_id "
+        "WHERE n.card_type IN ('vocab','phrase') AND l.ignored IS NULL AND json_extract(n.fields_json,'$.Recognition')='1'"
     ):
-        active[row["key"]] = row["lexeme_id"]
+        owner = key.partition("@")[2] or home
+        if owner and (lid, owner) not in memberships:
+            continue
+        if pos in ("num", "letter"):
+            copies[key] = (lid, 0, pos)
+        elif lid in meanings:
+            copies[key] = (lid, *meanings[lid])
+    if not copies and not conn.execute("SELECT 1 FROM v4_notes LIMIT 1").fetchone():
+        # A new workspace may import knowledge before its first note build.
+        for lid, pos in conn.execute("SELECT id,pos FROM lexemes WHERE ignored IS NULL"):
+            if lid in meanings:
+                copies[f"{'phrase' if pos == 'phrase' else 'vocab'}:{lid}:0"] = (lid, *meanings[lid])
+    return copies
+
+
+def knowledge_policies(conn):
     states = {
-        r["key"]
+        r[0]
         for r in conn.execute(
             "SELECT key FROM card_knowledge WHERE direction='Recognition' AND state='known' AND suspended=0"
         )
     }
+    saved = conn.execute("SELECT value FROM metadata WHERE key='recognition_sources'").fetchone()
+    previous = json.loads(saved[0]) if saved else {}
     by_root = {}
-    for key, lid in active.items():
-        by_root.setdefault(lid, []).append(key in states)
-    return {lid for lid, values in by_root.items() if all(values)}
+    plain = set()
+    for key, (lid, idx, source) in recognition_sources(conn).items():
+        # Legacy unversioned observations belong only to sense zero.
+        same = previous[key] == source if key in previous else idx == 0
+        known = key in states and same
+        by_root.setdefault(lid, []).append(known)
+        if known and "@" not in key:
+            plain.add(lid)
+    return {
+        "plain": plain,
+        "any": {l for l, v in by_root.items() if any(v)},
+        "all": {l for l, v in by_root.items() if all(v)},
+    }
+
+
+def known_roots(conn):
+    """Any active, unsuspended recognition copy counts for comprehension only."""
+    return knowledge_policies(conn)["any"]
 
 
 def published_directions(conn):

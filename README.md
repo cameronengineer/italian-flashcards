@@ -245,7 +245,7 @@ Prerequisites: Python 3.11+, Node (for Codex), `ffmpeg`, Anki with AnkiConnect.
 
 | File | Holds |
 |---|---|
-| `lists.toml` | **What** to learn: every list (kind, input file, deck, type pill, `recognition_only`, `examples_only`, `decks_by_pos` (a deck per part of speech), `facts`, plus `optional`, `shareable`, `image_policy`, `max_drop_ratio`, `allow_empty`). Unknown keys are errors. |
+| `lists.toml` | **What** to learn: every list (kind, input file, deck, `pos_by_word`, `public`, `limits_from`, `recognition_only`, `examples_only`, `decks_by_pos` (a deck per part of speech), `facts`, plus `optional`, `shareable`, `image_policy`, `max_drop_ratio`, `allow_empty`). Unknown keys are errors. |
 | `plan.toml` | **When**: list priorities (a film with an upcoming watch date first), new cards per day, conjugation generation and publication settings, which extra card types are on. |
 | `settings.toml` | **How**: Claude model / effort / concurrency, outage waiting, **how many new images and audio files each run creates** (`[run] image_limit`, `audio_limit`: 0 = none, -1 = no limit), whether images are required, audio voice, backups, Anki profile. Values are type-checked. |
 | `lexicon/*.jsonl` | The generated lexicon, in git — review AI output as diffs; edit a field and mark it `human` to keep your version forever (stop the run first). Fields the audit corrected are marked `audit`: change one to `human` to make it yours. |
@@ -366,7 +366,7 @@ on a word later reaches its cards on the next run.
 | phrase — sentences, stems, expressions | same |
 | form — conjugations for model verbs (*parlare, credere, dormire, finire*), irregular verbs and the most frequent N; compound tenses built by rule | `Cam's Decks - Italiano Verbi <Tense>` |
 | nphrase — rule-built article / preposition / possessive drills | `Cam's Decks - Italiano Noun Phrases` |
-| cognate — one card per suffix rule with its examples | `Cam's Decks - Italiano Cognates` |
+| cognate — one production prompt per qualifying word with the spelling rule and examples on the answer | `Cam's Decks - Italiano Cognates` |
 | mistake — practice errors | `Cam's Decks - Italiano Mistakes` |
 
 Deck names are flat — `Cam's Decks - Italiano <name>`, no `::` nesting — and
@@ -520,12 +520,52 @@ and account logins still need to be installed/configured; package versions are i
 `requirements-recovery.txt`. Anki recovery requires restoring the supplied
 collection and its media into an appropriate profile while Anki is closed.
 
-`./run.sh media-inventory` resumes unchanged checks by size/mtime;
-`--rehash` verifies every file's bytes again. Audio is checksum-verified, not
-fully decoded. The inventory never removes or repairs originals.
+`media-inventory` resumes unchanged checks by size and modification time.
+Use `--rehash` to verify every file again. With the development dependencies,
+`--decode-audio` also decodes each MP3. The inventory records a compressed
+file's naming convention and original availability separately. A missing
+original is worth investigating before changing compression settings.
+`backup.mirror(scrub=True)` rechecks equal-size copies by checksum.
 
-Checks: `tools/check.sh` formats the code, then runs every test and the linter in Docker
-(`tools/Dockerfile`; the database, media and decks never go into the container).
+### Adding a list and publishing a release
+
+1. Give each list a stable ID, path, deck and explicit direction policy.
+   A CSV can use `pos_by_word` for ambiguous spellings. Keep each source gloss.
+   Use `limits_from` for another view of the same frequency file.
+2. Use `flashcards.cards` for presentation. The first pill names the part
+   of speech. A practice label and register may follow. Gender belongs on
+   the answer, especially with an elided article. Select gender for the
+   displayed number. A singular suffix exercise may use a different form
+   from a plural vocabulary card. The v4 model lives in `flashcards.model`.
+3. Each list copy has its own key and schedule. Recognition and Production
+   are separate cards on the same note. Comprehension counts any known
+   unsuspended Recognition copy of the current meaning. Doctor reports the
+   plain-key, any-copy and all-copy totals, exceptions and CILS overlap.
+4. Use `public = true` only for approved website sources. Films contribute
+   examples only. The website builds from a snapshot without private lists,
+   mistakes or mnemonics. One-off sharing has its own `shareable` policy.
+   Set a public stem in the catalogue and select one stable sample key.
+5. Run `tools/website.sh` after a complete local export. It uses Docker
+   Desktop, verifies the manifest, decodes public audio and stages the
+   packages and website data. `tools.verify_release` also accepts
+   `--previous DIRECTORY` to compare an earlier public release.
+   Upload only the listed packages, compare their SHA-256 digests with
+   the website data, then deploy the matching website revision.
+6. For presentation-only upgrades, preserve the previous generator database
+   and take a fresh online SQLite backup of the Anki profile. Use
+   `safe_update.baseline_rows` on the earlier database and pass a fresh
+   `reconcile.run(..., dry_run=True)` plan to `safe_update.apply`. This
+   operation defaults to a dry run. Specify the intended profile and allowed
+   fields. New keys and managed tag changes require explicit, separate sets.
+   It rejects retirement, moves, media and scheduling changes. Compare
+   existing card rows and review records before and after. Roll back a text
+   change by updating the same note IDs, preserving any intervening study.
+
+### Development checks
+
+`tools/check.sh` runs tests, lint and format checks in local Docker Desktop.
+Use `tools/check.sh --format` to apply formatting first. The test containers
+receive code and fixtures only.
 The word-lookup tests use a small cut of the dictionary,
 `tests/fixtures/wiktionary_words.json` (Wiktionary via kaikki.org, CC BY-SA 4.0).
 

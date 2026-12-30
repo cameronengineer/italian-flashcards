@@ -28,7 +28,7 @@ from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import datetime
 
-from . import codex, kaikki, overrides, report, semantics
+from . import codex, kaikki, overrides, report
 from .db import transaction
 from .runtime import writer_lock
 from .validation import validate
@@ -36,10 +36,9 @@ from .assets import record
 from .ai import AI, AIUnavailable, AIResponseError, Gate, LimitReached, gate, limit_reached
 from .pool import STOP
 from .settings import settings
-from .facts import normalise as fact_key, row_key as fact_row_key
-from .italian import definite_article, gives_away, with_article
-from .planning import CARD_ROOTS, study_order, full_form_verbs, verb_forms
-from .lexicon import film_examples, film_line_key, image_exists, tidy_line
+from .facts import row_key as fact_row_key
+from .planning import CARD_ROOTS, study_order, full_form_verbs
+from .lexicon import image_exists
 from .tasks import (
     CUE_CHECK,
     DISAMBIGUATE,
@@ -52,12 +51,50 @@ from .tasks import (
     VERB_PROMPTS,
 )
 from .util import md5_hex, print_banner
+from .job_planning import DETERMINISTIC_POS as DETERMINISTIC_POS
+from .job_planning import (
+    _plan_words_and_images as _plan_words_and_images,
+    _plan_verb_prompts as _plan_verb_prompts,
+    _verb_answer_stored as _verb_answer_stored,
+    _plan_mistake_images as _plan_mistake_images,
+    _plan_cue_groups as _plan_cue_groups,
+    _plan_film_lines as _plan_film_lines,
+    _plan_fact_checks as _plan_fact_checks,
+    _plan_noun_numbers as _plan_noun_numbers,
+    _plan_cue_checks as _plan_cue_checks,
+    _list_glosses as _list_glosses,
+    _glosses_by_list as _glosses_by_list,
+    _taught_as_noun as _taught_as_noun,
+    _context_lines as _context_lines,
+    _kaikki_entry as _kaikki_entry,
+    _meaning_candidates as _meaning_candidates,
+    _lexeme_payload as _lexeme_payload,
+    _model_view as _model_view,
+    _verb_payload as _verb_payload,
+)
+from .job_results import (
+    _check_word as _check_word,
+    _check_phrase as _check_phrase,
+    _check_verb_prompts as _check_verb_prompts,
+    _check_film_gloss as _check_film_gloss,
+    _check_film_line as _check_film_line,
+    _check_fact as _check_fact,
+    _check_noun_number as _check_noun_number,
+    _check_cue as _check_cue,
+    _letters as _letters,
+    _store_verb_prompts as _store_verb_prompts,
+    _store_cue_group as _store_cue_group,
+    _store_film_gloss as _store_film_gloss,
+    _store_film_line as _store_film_line,
+    _store_fact_check as _store_fact_check,
+    _store_noun_number as _store_noun_number,
+    _store_cue_check as _store_cue_check,
+)
+
 
 #: Items per Claude call, per job kind (settings.toml [ai.batch_sizes] overrides).
 #: Filled from ``KINDS`` below.
 BATCH: dict[str, int] = {}
-#: Parts of speech whose cards need no Claude answer.
-DETERMINISTIC_POS = ("num", "letter")
 
 
 # ── Planning ───────────────────────────────────────────────────────────────
@@ -292,451 +329,6 @@ def _unsettled(conn) -> set:
     }
 
 
-def _plan_words_and_images(conn, p: "_Planning") -> None:
-    """Every listed word Claude should write (or re-ask), and each root's picture.
-
-    Pictures wait until a word's meaning is written; numbers and letters need no
-    text first."""
-    order, selected, senses, dictionary, added, enqueue = (
-        p.order,
-        p.selected,
-        p.senses,
-        p.dictionary,
-        p.added,
-        p.enqueue,
-    )
-    # Words with cards only: a word that is just in a film (examples_only) gets no AI work.
-    for lx in conn.execute(f"SELECT * FROM lexemes WHERE id IN ({CARD_ROOTS})").fetchall():
-        # An ignored word has no cards, but is asked again when the task changes
-        # (a stronger model may disagree with a weaker one).
-        if lx["id"] not in selected and not lx["ignored"]:
-            continue
-        pri = order[lx["id"]]
-        if lx["pos"] not in DETERMINISTIC_POS:
-            kind = "phrase_enrich" if lx["pos"] == "phrase" else "lexeme_enrich"
-            payload = (
-                {
-                    "id": lx["id"],
-                    "italian": lx["display"],
-                    "list_glosses": _list_glosses(conn, lx["id"]),
-                    "_glosses": _glosses_by_list(conn, lx["id"]),
-                }
-                if kind == "phrase_enrich"
-                else _lexeme_payload(conn, lx)
-            )
-            payload["dictionary_version"] = dictionary
-            exists = conn.execute(
-                "SELECT status FROM ai_jobs WHERE kind=? AND subject=?", (kind, lx["id"])
-            ).fetchone()
-            # A noun set aside as "only the adjective" gets its card once a course teaches it.
-            need = lx["id"] not in senses or bool(lx["ignored"] and payload.get("taught_as_noun"))
-            added[kind] += enqueue(
-                kind, lx["id"], pri, payload, reopen=bool(need and exists and exists[0] == "done")
-            )
-            if not exists and not need:
-                conn.execute("UPDATE ai_jobs SET status='done' WHERE kind=? AND subject=?", (kind, lx["id"]))
-        policies = [
-            json.loads(r[0] or "{}").get("image_policy", "optional")
-            for r in conn.execute(
-                "SELECT l.settings FROM lists l JOIN list_items li ON li.list_id=l.id WHERE li.lexeme_id=?",
-                (lx["id"],),
-            )
-        ]
-        if lx["ignored"]:
-            continue
-        if not image_exists(lx["image_key"]) and not (policies and all(p == "disabled" for p in policies)):
-            # Images wait for usable semantics; deterministic subjects need no enrichment.
-            if lx["pos"] in DETERMINISTIC_POS or lx["status"] == "ready":
-                added["image"] += enqueue(
-                    "image",
-                    lx["id"],
-                    pri,
-                    {"image_key": lx["image_key"], "subject": lx["id"]},
-                    reopen=True,
-                )
-
-
-def _plan_verb_prompts(conn, p: "_Planning") -> None:
-    """English prompts for the forms of every verb with full conjugation cards."""
-    order, generation_verbs, added, enqueue, unsettled = (
-        p.order,
-        p.generation_verbs,
-        p.added,
-        p.enqueue,
-        p.unsettled,
-    )
-    for vid in generation_verbs:
-        lx = conn.execute("SELECT * FROM lexemes WHERE id=?", (vid,)).fetchone()
-        if lx["status"] == "ready" and vid not in unsettled and verb_forms(lx):
-            payload = _verb_payload(conn, lx)
-            added["verb_prompts"] += enqueue(
-                "verb_prompts",
-                vid,
-                order.get(vid, 1 << 29),
-                payload,
-                reopen=not _verb_answer_stored(conn, vid, payload["source_id"]),
-            )
-
-
-def _verb_answer_stored(conn, vid: str, source_id: str | None) -> bool:
-    """Whether the verb's prompts (or exclusions) are stored for the meaning the
-    cards use now. Cards only take prompts written for the active meaning, so a
-    finished job whose answer sits under an older meaning ID (a meaning
-    re-imported under a new ID) is reopened, or its form cards would wait forever."""
-    if source_id is None:
-        return True  # no meaning yet: nothing to match, and the job waits for one
-    return (
-        conn.execute(
-            "SELECT 1 FROM form_prompts WHERE lexeme_id=? AND source_id=? "
-            "UNION ALL SELECT 1 FROM form_exclusions WHERE lexeme_id=? AND source_id=? LIMIT 1",
-            (vid, source_id, vid, source_id),
-        ).fetchone()
-        is not None
-    )
-
-
-def _plan_mistake_images(conn, p: "_Planning") -> None:
-    """A picture for every practice-mistake card."""
-    added, enqueue = p.added, p.enqueue
-    for m in conn.execute("SELECT id,italian FROM mistakes"):
-        subject = "mistake:" + m["id"]
-        if not image_exists(m["italian"]):
-            added["image"] += enqueue("image", subject, 400, {"image_key": m["italian"]}, reopen=True)
-
-
-def _plan_cue_groups(conn, p: "_Planning") -> None:
-    """Hints that tell apart words sharing one English prompt."""
-    order, selected, added, enqueue, unsettled = (
-        p.order,
-        p.selected,
-        p.added,
-        p.enqueue,
-        p.unsettled,
-    )
-    groups = defaultdict(list)
-    for r in conn.execute(
-        # Every group of words sharing a prompt, hinted or not, so a task_version
-        # bump redoes the hints too (the payload leaves out hint/also: stable).
-        "SELECT s.*,l.pos,l.display FROM senses s JOIN lexemes l ON l.id=s.lexeme_id "
-        "WHERE s.active=1 AND s.idx=0 AND l.status='ready' AND l.ignored IS NULL"
-    ):
-        if r["lexeme_id"] in selected and not overrides.is_human(conn, r["lexeme_id"], "senses"):
-            groups[(r["prompt"].strip().lower(), r["pos"])].append(dict(r))
-    # Rewriting a word replaces its senses (and their hints): its groups run again.
-    finished = dict(
-        conn.execute(
-            "SELECT subject, updated_at FROM ai_jobs WHERE kind IN ('lexeme_enrich','phrase_enrich') "
-            "AND status='done'"
-        ).fetchall()
-    )
-    compared, comparisons = {}, defaultdict(list)
-    for r in conn.execute(
-        "SELECT subject, payload, updated_at FROM ai_jobs WHERE kind='disambiguate' AND status='done'"
-    ):
-        compared[r["subject"]] = r["updated_at"]
-        job = json.loads(r["payload"] or "{}")
-        comparisons[job.get("prompt")].append((set(job.get("ids", [])), r["updated_at"]))
-    for (prompt, _pos), words in groups.items():
-        ids = sorted(w["lexeme_id"] for w in words)
-        if len(words) < 2 or unsettled.intersection(ids):
-            continue
-        subject = md5_hex(prompt + "|" + str(ids))
-        payload = {
-            "prompt": prompt,
-            "ids": ids,
-            "words": [
-                {"id": w["lexeme_id"], "italian": w["display"], "pos": w["pos"], "note": w["note"] or ""}
-                for w in words
-            ],
-        }
-        rewritten = subject in compared and any(finished.get(i, "") > compared[subject] for i in ids)
-        # A group that only lost a word (its meaning was corrected) keeps its hints.
-        smaller = subject not in compared and any(
-            group.issuperset(ids) and all(finished.get(i, "") <= at for i in ids)
-            for group, at in comparisons[prompt]
-        )
-        opened = enqueue(
-            "disambiguate", subject, min(order.get(i, 1 << 30) for i in ids), payload, reopen=rewritten
-        )
-        added["disambiguate"] += opened and not smaller
-        if smaller:
-            conn.execute(
-                "UPDATE ai_jobs SET status='done',updated_at=CURRENT_TIMESTAMP "
-                "WHERE kind='disambiguate' AND subject=?",
-                (subject,),
-            )
-
-
-def _plan_film_lines(conn, p: "_Planning") -> None:
-    """For the film line each card shows (one job per line): whether its Italian
-    is sound, then its word-for-word English. A broken line is never shown again:
-    the next plan checks the word's next line."""
-    order, selected, added, enqueue = p.order, p.selected, p.added, p.enqueue
-    # Word-for-word English for the film line each card shows (one job per distinct
-    # line). Every line is planned, so a task_version bump redoes the glosses too.
-    glossed = {r[0] for r in conn.execute("SELECT key FROM film_glosses")}
-    checked = {r[0] for r in conn.execute("SELECT key FROM film_lines")}
-    lines: dict[str, tuple[str, int]] = {}
-    for lid, ctx in film_examples(conn).items():
-        key = film_line_key(ctx["example"])
-        if lid in selected:
-            pri = order.get(lid, 1 << 30)
-            if key not in lines or pri < lines[key][1]:
-                lines[key] = (ctx["example"], pri)
-    for key, (line, pri) in lines.items():
-        added["film_line"] += enqueue(
-            "film_line", key, pri, {"id": key, "italian": tidy_line(line)}, reopen=key not in checked
-        )
-        if key not in checked:
-            continue
-        # reopen: a finished job whose gloss has gone missing is redone.
-        added["film_gloss"] += enqueue(
-            "film_gloss", key, pri, {"id": key, "italian": line}, reopen=key not in glossed
-        )
-
-
-def _plan_fact_checks(conn, p: "_Planning") -> None:
-    """A second look at every fun fact shown on a card (again whenever it changes)."""
-    order, selected, added, enqueue, unsettled = p.order, p.selected, p.added, p.enqueue, p.unsettled
-    # Every fact shown on a card is checked once (again whenever its text changes).
-    min_confidence = settings.facts.min_confidence
-    checks = {}
-    own = {r[0] for r in conn.execute("SELECT word FROM word_facts WHERE word IN (SELECT id FROM lexemes)")}
-    for lx in conn.execute(
-        "SELECT id, lemma, display FROM lexemes WHERE ignored IS NULL AND id IN (SELECT lexeme_id FROM list_items)"
-    ).fetchall():
-        key = lx["id"] if lx["id"] in own else fact_key(lx["lemma"])
-        if lx["id"] in selected and lx["id"] not in unsettled and key not in checks:
-            checks[key] = lx
-    for f in conn.execute(
-        "SELECT word, fact FROM word_facts WHERE has_fact=1 AND confidence>=? AND coalesce(model,'')!='human'",
-        (min_confidence,),
-    ).fetchall():
-        lx = checks.get(f["word"])
-        if lx and f["fact"]:
-            sense = semantics.primary(conn, lx["id"])
-            added["fact_check"] += enqueue(
-                "fact_check",
-                f["word"],
-                order.get(lx["id"], 1 << 30),
-                {
-                    "id": f["word"],
-                    "italian": lx["display"],
-                    "meaning": sense["prompt"] if sense else "",
-                    "fact": f["fact"],
-                },
-            )
-
-
-def _plan_noun_numbers(conn, p: "_Planning") -> None:
-    """Which form each noun's card teaches (gli occhiali, la gente, la casa / le case)."""
-    order, selected, added, enqueue, unsettled = p.order, p.selected, p.added, p.enqueue, p.unsettled
-    # Which form each noun's card teaches (gli occhiali, la gente, la casa / le case).
-    for lx in conn.execute(
-        "SELECT * FROM lexemes WHERE pos='noun' AND status='ready' AND ignored IS NULL "
-        "AND id IN (SELECT lexeme_id FROM list_items)"
-    ).fetchall():
-        sense = semantics.primary(conn, lx["id"])
-        if not sense or lx["id"] not in selected or lx["id"] in unsettled:
-            continue
-        if overrides.is_human(conn, lx["id"], "display"):
-            continue  # your own form wins
-        plural = semantics.noun_variant(lx, sense, plural=True)
-        added["noun_number"] += enqueue(
-            "noun_number",
-            lx["id"],
-            order.get(lx["id"], 1 << 30),
-            {
-                "id": lx["id"],
-                "italian": lx["display"],
-                "plural": with_article(definite_article(plural[0], plural[1], True), plural[0])
-                if plural
-                else lx["plural"],
-                "english": sense["prompt"],
-                "note": sense["note"] or "",
-            },
-        )
-
-
-def _plan_cue_checks(conn, p: "_Planning") -> None:
-    """English prompts or hints that give the Italian away, rewritten."""
-    order, selected, added, enqueue, unsettled = (
-        p.order,
-        p.selected,
-        p.added,
-        p.enqueue,
-        p.unsettled,
-    )
-    # English prompts or hints that give the Italian away ("priority" + hint "precedence; right
-    # of way" → la precedenza). Checked once the word's cue-group hint is written.
-    comparing = {
-        i
-        for (payload,) in conn.execute(
-            "SELECT payload FROM ai_jobs WHERE kind='disambiguate' AND status IN ('pending','running')"
-        )
-        for i in json.loads(payload or "{}").get("ids", [])
-    }
-    for r in conn.execute(
-        "SELECT l.id, l.lemma, l.display, s.prompt, s.hint FROM lexemes l JOIN senses s ON s.lexeme_id=l.id "
-        "AND s.active=1 AND s.idx=0 WHERE l.status='ready' AND l.ignored IS NULL "
-        "AND l.pos NOT IN ('phrase','num','letter') AND l.id IN (SELECT lexeme_id FROM list_items)"
-    ).fetchall():
-        if r["id"] not in selected or r["id"] in unsettled | comparing:
-            continue
-        if overrides.is_human(conn, r["id"], "senses"):
-            continue
-        hint = r["hint"] or ""
-        if gives_away(r["prompt"], r["lemma"], hint):
-            added["cue_check"] += enqueue(
-                "cue_check",
-                r["id"],
-                order.get(r["id"], 1 << 30),
-                {"id": r["id"], "italian": r["display"], "english": r["prompt"], "hint": hint},
-            )
-
-
-# ── Payloads ───────────────────────────────────────────────────────────────
-
-
-def _list_glosses(conn, lexeme_id: str) -> list[str]:
-    rows = conn.execute(
-        "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL ORDER BY list_id, rank",
-        (lexeme_id,),
-    )
-    glosses = [r[0] for r in rows]
-    # Membership deduplication must not discard the evidence from repeated
-    # rows (e.g. masculine/feminine forms with different source glosses).
-    for row in conn.execute(
-        "SELECT payload FROM source_observations WHERE lexeme_id=? ORDER BY list_id,row_key",
-        (lexeme_id,),
-    ):
-        gloss = json.loads(row[0]).get("english")
-        if gloss and gloss.strip():
-            glosses.append(gloss)
-    return list(dict.fromkeys(glosses))
-
-
-def _glosses_by_list(conn, lexeme_id: str) -> dict[str, list[str]]:
-    """Each list's own English for a word, to notice when you edit it (``_gloss_edited``)."""
-    out: dict[str, list[str]] = {}
-    for list_id, payload in conn.execute(
-        "SELECT list_id, payload FROM source_observations WHERE lexeme_id=? ORDER BY list_id, row_key",
-        (lexeme_id,),
-    ):
-        gloss = (json.loads(payload).get("english") or "").strip()
-        if gloss:
-            out.setdefault(list_id, []).append(gloss)
-    return out
-
-
-def _taught_as_noun(conn, lexeme_id: str) -> bool:
-    """Does a course row teach this noun beside its adjective (il dolce, aggettivo - sostantivo)?"""
-    return any(
-        json.loads(r[0]).get("context", {}).get("taught_as_noun")
-        for r in conn.execute("SELECT payload FROM source_observations WHERE lexeme_id=?", (lexeme_id,))
-    )
-
-
-def _context_lines(conn, lexeme_id: str) -> list[str]:
-    out = []
-    for r in conn.execute(
-        "SELECT context FROM list_items WHERE lexeme_id = ? AND context IS NOT NULL ORDER BY list_id, rank",
-        (lexeme_id,),
-    ):
-        ex = json.loads(r[0]).get("example")
-        if ex:
-            out.append(ex)
-    for row in conn.execute(
-        "SELECT payload FROM source_observations WHERE lexeme_id=? ORDER BY list_id,row_key",
-        (lexeme_id,),
-    ):
-        example = json.loads(row[0]).get("context", {}).get("example")
-        if example:
-            out.append(example)
-    return list(dict.fromkeys(out))[:8]
-
-
-def _kaikki_entry(lx: sqlite3.Row) -> dict | None:
-    if not lx["in_kaikki"]:
-        return None
-    from .lexicon import KAIKKI_POS
-
-    want = KAIKKI_POS.get(lx["pos"])
-    found = (kaikki.entries(lx["lemma"], want) if want else []) or (
-        kaikki.entries(lx["lemma"], "det") if want == "article" else []
-    )
-    return found[0] if found else None
-
-
-def _meaning_candidates(conn, lx) -> tuple[list[dict], dict[str, str]]:
-    """The meanings Claude chooses from, with short IDs (m1, m2 … in a stable
-    order), and the map back to their stable source IDs.
-
-    Empty fields, list row numbers and repeats of the same list gloss are left
-    out: they cost tokens and tell Claude nothing.
-    """
-    candidates, ids, seen = [], {}, set()
-    for c in semantics.evidence(conn, lx)["candidates"]:
-        glosses = tuple(c["glosses"])
-        if c["source_id"].startswith("source:"):
-            if glosses in seen:
-                continue
-            seen.add(glosses)
-        short = f"m{len(candidates) + 1}"
-        ids[short] = c["source_id"]
-        context = {k: v for k, v in (c.get("context") or {}).items() if k != "row"}
-        candidates.append(
-            {
-                k: v
-                for k, v in {**c, "context": context, "source_id": short}.items()
-                if v not in (None, "", [], {})
-            }
-        )
-    return candidates, ids
-
-
-def _lexeme_payload(conn, lx: sqlite3.Row) -> dict:
-    """What Claude is told about a word: source data only, never an earlier
-    answer, so a ``task_version`` bump really regenerates from scratch."""
-    entry = _kaikki_entry(lx)
-    candidates, meaning_ids = _meaning_candidates(conn, lx)
-    also = [
-        r[0]
-        for r in conn.execute(
-            "SELECT DISTINCT pos FROM lexemes WHERE lemma=? AND id!=? AND id IN (SELECT lexeme_id FROM list_items) ORDER BY pos",
-            (lx["lemma"], lx["id"]),
-        )
-    ]
-    return {
-        k: v
-        for k, v in {
-            "id": lx["id"],
-            "italian": lx["display"],
-            "lemma": lx["lemma"],
-            "pos": lx["pos"],
-            "gender": lx["gender"],
-            "meaning_evidence": {"candidates": candidates},
-            "also_listed_as": also,
-            "taught_as_noun": _taught_as_noun(conn, lx["id"]),
-            "plural": lx["plural"],
-            "forms": json.loads(lx["forms_json"] or "{}"),
-            "source_entry": entry.get("word") if entry else None,
-            "list_glosses": _list_glosses(conn, lx["id"]),
-            "contexts": _context_lines(conn, lx["id"]),
-            "etymology": lx["etymology"],
-            "etymology_source": lx["etymology_chain"],
-            "_meaning_ids": meaning_ids,
-            "_glosses": _glosses_by_list(conn, lx["id"]),
-        }.items()
-        if v
-    }
-
-
-def _model_view(payload: dict) -> dict:
-    """A payload as Claude sees it: keys starting with ``_`` stay local."""
-    return {k: v for k, v in payload.items() if not k.startswith("_")}
-
-
 def _add_etymology_chains(conn, jobs: list[sqlite3.Row], lock=None) -> list[sqlite3.Row]:
     """One hop down each root's etymology (French *robinet* for *rubinetto*),
     fetched from kaikki.org only when the root is about to be enriched and
@@ -770,31 +362,6 @@ def _add_etymology_chains(conn, jobs: list[sqlite3.Row], lock=None) -> list[sqli
         with lock:
             refreshed.append(conn.execute("SELECT * FROM ai_jobs WHERE id = ?", (job["id"],)).fetchone())
     return refreshed
-
-
-def _verb_payload(conn, lx):
-    """Every form of the verb family, including tenses kept Dormant in Anki.
-
-    Forms the meaning rules out (``semantics.form_exclusion``: e.g. no
-    imperative of potere) are not asked for.
-    """
-    sense = semantics.primary(conn, lx["id"])
-    rules = semantics.usage(lx, sense)
-    forms = {
-        t: {p: d for p, (d, _a) in persons.items() if not semantics.form_exclusion(lx["lemma"], rules, t, p)}
-        for t, persons in verb_forms(lx, sense).items()
-    }
-    return {
-        "id": lx["id"],
-        "infinitive": lx["lemma"],
-        "meaning": sense["prompt"] if sense else (_list_glosses(conn, lx["id"]) or [""])[0],
-        "source_id": sense["source_id"] if sense else None,
-        "usage": rules,
-        "forms": {t: persons for t, persons in forms.items() if persons},
-    }
-
-
-# ── Draining ───────────────────────────────────────────────────────────────
 
 
 def _apply_lexeme(conn, word, model):
@@ -869,72 +436,6 @@ def _ignored(conn, answer) -> str | None:
     return (answer.get("ignore_reason") or "").strip() or "Not a useful flashcard"
 
 
-def _check_word(payload, item):
-    if payload.get("taught_as_noun"):
-        item["ignore"] = False  # a course teaches it: it always has a card
-    if item.get("ignore"):  # an ignored entry needs no card text
-        item["senses"] = [s for s in item["senses"] if s["prompt"].strip()]
-    elif not item["senses"] or any(not s["prompt"].strip() for s in item["senses"]):
-        raise ValueError("Empty sense response")
-    allowed = {s["source_id"] for s in payload.get("meaning_evidence", {}).get("candidates", [])}
-    for sense in item["senses"]:
-        if allowed and sense["source_id"] not in allowed:
-            raise ValueError("Sense must cite supplied dictionary/source evidence")
-
-
-def _check_phrase(payload, item):
-    if not item.get("ignore") and not item["prompt"].strip():
-        raise ValueError("Empty phrase prompt")
-
-
-def _check_verb_prompts(payload, item):
-    requested = {(t, p) for t, ps in payload["forms"].items() for p in ps}
-    # Forms that weren't asked for (e.g. an invented "imperativo io") are dropped.
-    for part in ("prompts", "exclusions"):
-        item[part] = [p for p in item[part] if (p["tense"], p["person"]) in requested]
-    accepted = [(p["tense"], p["person"]) for p in item["prompts"]]
-    excluded = [(p["tense"], p["person"]) for p in item["exclusions"]]
-    if set(accepted + excluded) != requested or len(accepted + excluded) != len(requested):
-        missing = sorted(requested - set(accepted + excluded))
-        extra = sorted(set(accepted + excluded) - requested)
-        duplicates = sorted({p for p in accepted + excluded if (accepted + excluded).count(p) > 1})
-        raise ValueError(
-            "Every requested verb form needs exactly one prompt or reasoned exclusion; "
-            f"missing={missing}, extra={extra}, duplicates={duplicates}"
-        )
-    if any(not p["english"].strip() for p in item["prompts"]) or any(
-        not p["reason"].strip() for p in item["exclusions"]
-    ):
-        raise ValueError("Empty verb prompt or exclusion reason")
-
-
-def _check_film_gloss(payload, item):
-    if not item["words"] or any(not w["en"].strip() for w in item["words"]):
-        raise ValueError("Empty word-for-word gloss")
-    if _letters("".join(w["it"] for w in item["words"])) != _letters(payload["italian"]):
-        raise ValueError("Word-for-word gloss must cover every word of the line, in order")
-
-
-def _check_film_line(payload, item):
-    if not item["ok"] and not item["reason"].strip():
-        raise ValueError("A broken film line needs its reason")
-
-
-def _check_fact(payload, item):
-    if item["verdict"] == "fix" and not 0 < len(item["text"].strip()) <= 300:
-        raise ValueError("A fixed fact needs its corrected text (at most 300 characters)")
-
-
-def _check_noun_number(payload, item):
-    if len(item["english"]) > 80:
-        raise ValueError("Noun English prompt too long")
-
-
-def _check_cue(payload, item):
-    if not 0 < len(item["english"].strip()) <= 80:
-        raise ValueError("A card prompt must be 1–80 characters")
-
-
 def _validate_text_result(kind, payloads, jobs, result):
     """The same semantic checks apply to fresh answers and cached answers."""
     spec = KINDS[kind]
@@ -956,11 +457,6 @@ def _validate_text_result(kind, payloads, jobs, result):
         by_id = {p["id"]: p for p in payloads}
         for item in returned:
             spec.check(by_id[item["id"]], item)
-
-
-def _letters(text: str) -> str:
-    """Letters and digits only, for checking a gloss covers its line word for word."""
-    return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
 class PartialBatchError(ValueError):
@@ -1015,77 +511,6 @@ def _store_word(conn, payload, item, model):
 
 def _store_phrase(conn, payload, item, model):
     _apply_phrase(conn, item, model)
-
-
-def _store_verb_prompts(conn, payload, item, model):
-    source_id = payload.get("source_id")
-    pairs = [(item["id"], t, p) for t, persons in payload["forms"].items() for p in persons]
-    conn.executemany("DELETE FROM form_prompts WHERE lexeme_id=? AND tense=? AND person=?", pairs)
-    conn.executemany("DELETE FROM form_exclusions WHERE lexeme_id=? AND tense=? AND person=?", pairs)
-    conn.executemany(
-        "INSERT INTO form_exclusions(lexeme_id,tense,person,source_id,reason) VALUES(?,?,?,?,?)",
-        [(item["id"], p["tense"], p["person"], source_id, p["reason"]) for p in item["exclusions"]],
-    )
-    conn.executemany(
-        "INSERT INTO form_prompts(lexeme_id,tense,person,english,source_id) VALUES(?,?,?,?,?)",
-        [(item["id"], pr["tense"], pr["person"], pr["english"].strip(), source_id) for pr in item["prompts"]],
-    )
-    overrides.apply_form_prompts(conn, item["id"])  # prompts the audit corrected stay corrected
-
-
-def _store_cue_group(conn, payload, item, model):
-    if not overrides.is_human(conn, item["id"], "senses"):
-        conn.execute(
-            "UPDATE senses SET hint=?,also=? WHERE lexeme_id=? AND idx=0 AND active=1",
-            (item["hint"] or None, item["also"] or None, item["id"]),
-        )
-
-
-def _store_film_gloss(conn, payload, item, model):
-    conn.execute(
-        "INSERT OR REPLACE INTO film_glosses(key, italian, words, model) VALUES(?,?,?,?)",
-        (item["id"], payload["italian"], json.dumps(item["words"], ensure_ascii=False), model),
-    )
-
-
-def _store_film_line(conn, payload, item, model):
-    conn.execute(
-        "INSERT OR REPLACE INTO film_lines(key, italian, ok, reason, model) VALUES(?,?,?,?,?)",
-        (item["id"], payload["italian"], int(item["ok"]), item["reason"].strip() or None, model),
-    )
-
-
-def _store_fact_check(conn, payload, item, model):
-    conn.execute(
-        "UPDATE word_facts SET checked=?, checked_text=? WHERE word=? AND fact=?",
-        (
-            item["verdict"],
-            item["text"].strip() if item["verdict"] == "fix" else None,
-            item["id"],
-            payload["fact"],
-        ),
-    )
-
-
-def _store_noun_number(conn, payload, item, model):
-    plural_english = item["number"] == "plural" and item["english"].strip()
-    conn.execute(
-        "UPDATE lexemes SET card_number=?, card_english=? WHERE id=?",
-        (item["number"], item["english"].strip() if plural_english else None, item["id"]),
-    )
-
-
-def _store_cue_check(conn, payload, item, model):
-    conn.execute(
-        "INSERT OR REPLACE INTO cue_fixes(lexeme_id, prompt, source_hint, english, hint) VALUES(?,?,?,?,?)",
-        (
-            item["id"],
-            payload["english"],
-            payload.get("hint", ""),
-            item["english"].strip(),
-            item["hint"].strip() or None,
-        ),
-    )
 
 
 def _run_text_batch(ai, kind, jobs, conn, lock):

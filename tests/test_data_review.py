@@ -149,6 +149,7 @@ class DataContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Notes are stale"):
                 check(c)
         c.execute("INSERT INTO metadata VALUES('notes_generation','new')")
+        c.execute("INSERT INTO metadata VALUES('renderer_version',?)", (quality.renderer_version(),))
         quality.require_current_notes(c)
 
     def test_note_rebuild_failure_rolls_back_previous_view(self):

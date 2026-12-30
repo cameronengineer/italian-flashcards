@@ -7647,8 +7647,8 @@
 {"context": {"row": 348}, "hint": "vowel", "lemma": "vocale", "list": "fluent-forever", "pos": "noun", "rank": 348, "raw": "la vocale"}
 {"context": {"row": 349}, "hint": "light", "lemma": "luce", "list": "fluent-forever", "pos": "noun", "rank": 349, "raw": "la luce"}
 {"context": {"row": 350}, "hint": "sound", "lemma": "suono", "list": "fluent-forever", "pos": "noun", "rank": 350, "raw": "il suono"}
-{"context": {"row": 351}, "hint": "yes", "lemma": "sì", "list": "fluent-forever", "pos": "noun", "rank": 351, "raw": "sì"}
-{"context": {"row": 352}, "hint": "no", "lemma": "no", "list": "fluent-forever", "pos": "det", "rank": 352, "raw": "no"}
+{"context": {"row": 351}, "hint": "yes", "lemma": "sì", "list": "fluent-forever", "pos": "adv", "rank": 351, "raw": "sì"}
+{"context": {"row": 352}, "hint": "no", "lemma": "no", "list": "fluent-forever", "pos": "adv", "rank": 352, "raw": "no"}
 {"context": {"row": 353}, "hint": "piece", "lemma": "pezzo", "list": "fluent-forever", "pos": "noun", "rank": 353, "raw": "il pezzo"}
 {"context": {"row": 354}, "hint": "pain", "lemma": "dolore", "list": "fluent-forever", "pos": "noun", "rank": 354, "raw": "il dolore"}
 {"context": {"row": 355}, "hint": "injury", "lemma": "ferita", "list": "fluent-forever", "pos": "noun", "rank": 355, "raw": "la ferita"}
@@ -7682,15 +7682,15 @@
 {"context": {"row": 383}, "hint": "season", "lemma": "stagione", "list": "fluent-forever", "pos": "noun", "rank": 383, "raw": "la stagione"}
 {"context": {"row": 384}, "hint": "zero", "lemma": "zero", "list": "fluent-forever", "pos": "noun", "rank": 384, "raw": "zero"}
 {"context": {"row": 385}, "hint": "one", "lemma": "uno", "list": "fluent-forever", "pos": "num", "rank": 385, "raw": "uno"}
-{"context": {"row": 386}, "hint": "two", "lemma": "due", "list": "fluent-forever", "pos": "noun", "rank": 386, "raw": "due"}
-{"context": {"row": 387}, "hint": "three", "lemma": "tre", "list": "fluent-forever", "pos": "noun", "rank": 387, "raw": "tre"}
-{"context": {"row": 388}, "hint": "four", "lemma": "quattro", "list": "fluent-forever", "pos": "noun", "rank": 388, "raw": "quattro"}
-{"context": {"row": 389}, "hint": "five", "lemma": "cinque", "list": "fluent-forever", "pos": "noun", "rank": 389, "raw": "cinque"}
-{"context": {"row": 390}, "hint": "six", "lemma": "sei", "list": "fluent-forever", "pos": "noun", "rank": 390, "raw": "sei"}
-{"context": {"row": 391}, "hint": "seven", "lemma": "sette", "list": "fluent-forever", "pos": "noun", "rank": 391, "raw": "sette"}
-{"context": {"row": 392}, "hint": "eight", "lemma": "otto", "list": "fluent-forever", "pos": "noun", "rank": 392, "raw": "otto"}
-{"context": {"row": 393}, "hint": "nine", "lemma": "nove", "list": "fluent-forever", "pos": "noun", "rank": 393, "raw": "nove"}
-{"context": {"row": 394}, "hint": "ten", "lemma": "dieci", "list": "fluent-forever", "pos": "noun", "rank": 394, "raw": "dieci"}
+{"context": {"row": 386}, "hint": "two", "lemma": "due", "list": "fluent-forever", "pos": "num", "rank": 386, "raw": "due"}
+{"context": {"row": 387}, "hint": "three", "lemma": "tre", "list": "fluent-forever", "pos": "num", "rank": 387, "raw": "tre"}
+{"context": {"row": 388}, "hint": "four", "lemma": "quattro", "list": "fluent-forever", "pos": "num", "rank": 388, "raw": "quattro"}
+{"context": {"row": 389}, "hint": "five", "lemma": "cinque", "list": "fluent-forever", "pos": "num", "rank": 389, "raw": "cinque"}
+{"context": {"row": 390}, "hint": "six", "lemma": "sei", "list": "fluent-forever", "pos": "num", "rank": 390, "raw": "sei"}
+{"context": {"row": 391}, "hint": "seven", "lemma": "sette", "list": "fluent-forever", "pos": "num", "rank": 391, "raw": "sette"}
+{"context": {"row": 392}, "hint": "eight", "lemma": "otto", "list": "fluent-forever", "pos": "num", "rank": 392, "raw": "otto"}
+{"context": {"row": 393}, "hint": "nine", "lemma": "nove", "list": "fluent-forever", "pos": "num", "rank": 393, "raw": "nove"}
+{"context": {"row": 394}, "hint": "ten", "lemma": "dieci", "list": "fluent-forever", "pos": "num", "rank": 394, "raw": "dieci"}
 {"context": {"row": 395}, "hint": "eleven", "lemma": "undici", "list": "fluent-forever", "pos": "num", "rank": 395, "raw": "undici"}
 {"context": {"row": 396}, "hint": "twelve", "lemma": "dodici", "list": "fluent-forever", "pos": "num", "rank": 396, "raw": "dodici"}
 {"context": {"row": 397}, "hint": "thirteen", "lemma": "tredici", "list": "fluent-forever", "pos": "num", "rank": 397, "raw": "tredici"}
@@ -7701,8 +7701,8 @@
 {"context": {"row": 402}, "hint": "eighteen", "lemma": "diciotto", "list": "fluent-forever", "pos": "num", "rank": 402, "raw": "diciotto"}
 {"context": {"row": 403}, "hint": "nineteen", "lemma": "diciannove", "list": "fluent-forever", "pos": "num", "rank": 403, "raw": "diciannove"}
 {"context": {"row": 404}, "hint": "twenty", "lemma": "venti", "list": "fluent-forever", "pos": "num", "rank": 404, "raw": "venti"}
-{"context": {"row": 405}, "hint": "twenty-one", "lemma": "ventuno", "list": "fluent-forever", "pos": "noun", "rank": 405, "raw": "ventuno"}
-{"context": {"row": 406}, "hint": "twenty-two", "lemma": "ventidue", "list": "fluent-forever", "pos": "noun", "rank": 406, "raw": "ventidue"}
+{"context": {"row": 405}, "hint": "twenty-one", "lemma": "ventuno", "list": "fluent-forever", "pos": "num", "rank": 405, "raw": "ventuno"}
+{"context": {"row": 406}, "hint": "twenty-two", "lemma": "ventidue", "list": "fluent-forever", "pos": "num", "rank": 406, "raw": "ventidue"}
 {"context": {"row": 407}, "hint": "thirty", "lemma": "trenta", "list": "fluent-forever", "pos": "num", "rank": 407, "raw": "trenta"}
 {"context": {"row": 408}, "hint": "thirty-one", "lemma": "trentuno", "list": "fluent-forever", "pos": "num", "rank": 408, "raw": "trentuno"}
 {"context": {"row": 409}, "hint": "thirty-two", "lemma": "trentadue", "list": "fluent-forever", "pos": "num", "rank": 409, "raw": "trentadue"}
@@ -7774,7 +7774,7 @@
 {"context": {"row": 475}, "hint": "time", "lemma": "tempo", "list": "fluent-forever", "pos": "noun", "rank": 475, "raw": "il tempo"}
 {"context": {"row": 476}, "hint": "to work", "lemma": "lavorare", "list": "fluent-forever", "pos": "verb", "rank": 476, "raw": "lavorare"}
 {"context": {"row": 477}, "hint": "to play", "lemma": "giocare", "list": "fluent-forever", "pos": "verb", "rank": 477, "raw": "giocare"}
-{"context": {"row": 478}, "hint": "to walk", "lemma": "camminare", "list": "fluent-forever", "pos": "noun", "rank": 478, "raw": "camminare"}
+{"context": {"row": 478}, "hint": "to walk", "lemma": "camminare", "list": "fluent-forever", "pos": "verb", "rank": 478, "raw": "camminare"}
 {"context": {"row": 479}, "hint": "to run", "lemma": "correre", "list": "fluent-forever", "pos": "verb", "rank": 479, "raw": "correre"}
 {"context": {"row": 480}, "hint": "to drive", "lemma": "guidare", "list": "fluent-forever", "pos": "verb", "rank": 480, "raw": "guidare"}
 {"context": {"row": 481}, "hint": "to fly", "lemma": "volare", "list": "fluent-forever", "pos": "verb", "rank": 481, "raw": "volare"}
@@ -7910,7 +7910,7 @@
 {"context": {"row": 616}, "hint": "heavy", "lemma": "pesante", "list": "fluent-forever", "pos": "adj", "rank": 616, "raw": "pesante"}
 {"context": {"row": 617}, "hint": "light (vs heavy)", "lemma": "leggero", "list": "fluent-forever", "pos": "adj", "rank": 617, "raw": "leggero"}
 {"context": {"row": 618}, "hint": "dark", "lemma": "scuro", "list": "fluent-forever", "pos": "adj", "rank": 618, "raw": "scuro"}
-{"context": {"row": 619}, "hint": "light (vs dark)", "lemma": "chiaro", "list": "fluent-forever", "pos": "noun", "rank": 619, "raw": "chiaro"}
+{"context": {"row": 619}, "hint": "light (vs dark)", "lemma": "chiaro", "list": "fluent-forever", "pos": "adj", "rank": 619, "raw": "chiaro"}
 {"context": {"row": 620}, "hint": "nuclear", "lemma": "nucleare", "list": "fluent-forever", "pos": "adj", "rank": 620, "raw": "nucleare"}
 {"context": {"row": 621}, "hint": "famous", "lemma": "famoso", "list": "fluent-forever", "pos": "adj", "rank": 621, "raw": "famoso"}
 {"context": {"row": 622}, "hint": "I", "lemma": "io", "list": "fluent-forever", "pos": "pron", "rank": 622, "raw": "io"}

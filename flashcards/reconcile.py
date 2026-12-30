@@ -23,7 +23,6 @@ Rules (safety first):
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -31,17 +30,16 @@ from uuid import uuid4
 
 from . import overrides, report, semantics
 from .db import transaction
-from .ownership import OWNER_TAG, tags_for, deck_owned
+from .ownership import OWNER_TAG, deck_owned
 
 from .anki import chunks, invoke, quote
 from .notes import CSS, FIELDS, MODEL_NAME, TEMPLATES
 from .assets import locate
 from .settings import settings
 from .util import print_banner
+from .sync_plan import _plan_note as _plan_note, _media_names as _media_names
 
 V4_QUERY = quote(f"note:{MODEL_NAME}")
-_IMG = re.compile(r'<img src="([^"]+)"')
-_SND = re.compile(r"\[sound:([^\]]+)\]")
 
 
 @dataclass
@@ -270,11 +268,6 @@ def _load(note_ids: list[int], key_field: str) -> list[AnkiNote]:
 # ── Planning ───────────────────────────────────────────────────────────────
 
 
-def _media_names(fields: dict) -> set[str]:
-    text = " ".join(fields.values())
-    return set(_IMG.findall(text)) | set(_SND.findall(text))
-
-
 def owned_notes(conn, *, away: list[AnkiNote] | None = None, foreign: list[AnkiNote] | None = None):
     """The notes proven to be the pipeline's. The others are left as they are:
 
@@ -373,38 +366,6 @@ class _Drills:
         return form_output_reason(key, self.publication) or (
             self.held(key) if key.startswith(("form:", "nphrase:")) else None
         )
-
-
-def _plan_note(plan: Plan, row: dict, existing: AnkiNote | None, anki_media: set[str]) -> None:
-    """What one ready note needs in Anki: added, or updated, moved and suspended."""
-    fields = json.loads(row["fields_json"])
-    tags = row["tags"].split() + [OWNER_TAG]
-    plan.media |= _media_names(fields) - anki_media
-    if existing is None:
-        if fields["Recognition"] or fields["Production"]:
-            plan.add.append(
-                {
-                    "deckName": row["deck"],
-                    "modelName": MODEL_NAME,
-                    "fields": fields,
-                    "tags": tags,
-                    "options": {"allowDuplicate": True},
-                    "_sort": row["sort_order"],
-                }
-            )
-        return
-    # AnkiConnect cannot delete one template's card without deleting
-    # its whole note. Disable/suspend that direction, regardless of history.
-    for cid, template in existing.templates.items():
-        if not fields[template] and existing.cards_info.get(cid, {}).get("queue") != -1:
-            plan.suspend.append(cid)
-    wanted_tags = tags_for(existing.tags, tags)
-    if any(existing.fields.get(f, "") != fields.get(f, "") for f in FIELDS) or set(existing.tags) != set(
-        wanted_tags
-    ):
-        plan.update.append((existing, {"fields": fields, "tags": wanted_tags}))
-    if existing.decks != {row["deck"]}:
-        plan.move.append((existing.cards, row["deck"]))
 
 
 def _plan_retirements(conn, plan: Plan, desired: dict, drills: _Drills) -> None:
@@ -977,7 +938,25 @@ def _store_knowledge(conn, notes: list[AnkiNote]) -> dict:
                     int(suspended),
                 )
             )
+    from .planning import recognition_sources
+
+    sources = recognition_sources(conn)
+    old = conn.execute("SELECT value FROM metadata WHERE key='recognition_sources'").fetchone()
+    previous = json.loads(old[0]) if old else {}
+    # Preserve the original association while a studied card id survives a
+    # source change. A later sync must not bless history from another sense.
+    old_ids = dict(conn.execute("SELECT key,card_id FROM card_knowledge WHERE direction='Recognition'"))
+    stored = {
+        row[0]: (
+            previous.get(row[0], sources[row[0]][2] if sources[row[0]][1] == 0 else None)
+            if old_ids.get(row[0]) == row[2]
+            else sources[row[0]][2]
+        )
+        for row in records
+        if row[1] == "Recognition" and row[0] in sources
+    }
     with transaction(conn):
+        conn.execute("INSERT OR REPLACE INTO metadata VALUES('recognition_sources',?)", (json.dumps(stored),))
         conn.execute("DELETE FROM card_knowledge")
         conn.executemany(
             "INSERT OR REPLACE INTO card_knowledge(key,direction,card_id,state,interval,lapses,reviews,suspended) VALUES(?,?,?,?,?,?,?,?)",

@@ -12,4 +12,5 @@ jobs:
           python-version: "3.13"
       - run: pip install -e ".[dev]"
       - run: ruff check .
+      - run: ruff format --check flashcards tests tools
       - run: python -m unittest discover -s tests -t .

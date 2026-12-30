@@ -40,6 +40,19 @@ class BuildSiteTests(unittest.TestCase):
         (self.decks / ".exports.json").write_text(json.dumps({"A1": {"filename": "italian_cils_a1.apkg"}}))
         self.assertRaises(SystemExit, self.packages)
 
+    def test_incomplete_generation_and_failed_promotion(self):
+        (self.decks / ".exports.json").write_text("{}")
+        self.assertRaises(ValueError, site.current_packages, expected={"A1"})
+        live = self.decks / "current"
+        live.mkdir()
+        (live / "content").write_text("old")
+        proposed = self.decks / "new"
+        proposed.mkdir()
+        with self.assertRaises(OSError):
+            site.promote([(proposed, live), (self.decks / "missing", self.decks / "website")])
+        self.assertEqual((live / "content").read_text(), "old")
+        self.assertEqual(site._plain("<span>Check</span><b>canne</b><br>cane"), "Check canne · cane")
+
     def test_a_tense_keeps_its_public_name_when_it_is_learnt(self):
         for mode in ("dormant", "learning"):
             self.assertEqual(

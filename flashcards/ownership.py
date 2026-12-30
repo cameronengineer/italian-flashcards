@@ -4,7 +4,7 @@ Personal tags (and Anki's own ``leech``) are never touched by a sync.
 """
 
 OWNER_TAG = "fc::owned"
-GENERATED_PREFIXES = ("fc::", "list::", "pos::", "tense::", "verb::", "noun::")
+GENERATED_PREFIXES = ("fc::", "cognate::", "list::", "pos::", "tense::", "verb::", "noun::")
 GENERATED_TAGS = {"cognate", "verb-form", "pattern", "noun-phrase", "cognate-rule", "mistake", "adopted"}
 
 

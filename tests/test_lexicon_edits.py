@@ -17,6 +17,7 @@ class LiveEditTests(unittest.TestCase):
         lexeme(self.c)
         self.c.execute("INSERT INTO metadata VALUES('source_generation','g1')")
         self.c.execute("INSERT INTO metadata VALUES('notes_generation','g1')")
+        self.c.execute("INSERT INTO metadata VALUES('renderer_version',?)", (quality.renderer_version(),))
         self.c.commit()
         configured = patch.object(
             lexicon.lists_mod, "load", return_value=[ListDef("test", "csv", "Test", "Italian::Test", None)]

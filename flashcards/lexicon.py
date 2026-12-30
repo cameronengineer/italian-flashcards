@@ -411,7 +411,6 @@ def sync(conn: sqlite3.Connection) -> dict:
                     l.deck,
                     json.dumps(
                         {
-                            "type": l.type,
                             "facts": l.facts,
                             "recognition_only": l.recognition_only,
                             "path": _source(l),
@@ -526,6 +525,15 @@ def sync(conn: sqlite3.Connection) -> dict:
             if len(targets) != 1 or active:
                 continue  # split identities require review; never guess scheduling transfer
             target = next(iter(targets))
+            # A corrected source reading can point to a different, already studied
+            # part of speech. Never copy noun-specific edits onto that target.
+            if (
+                conn.execute(
+                    "SELECT count(DISTINCT pos) FROM lexemes WHERE id IN (?,?)", (old_id, target)
+                ).fetchone()[0]
+                != 1
+            ):
+                continue
             for o in conn.execute("SELECT * FROM overrides WHERE lexeme_id=?", (old_id,)).fetchall():
                 if not conn.execute(
                     "SELECT 1 FROM overrides WHERE lexeme_id=? AND field=?", (target, o["field"])

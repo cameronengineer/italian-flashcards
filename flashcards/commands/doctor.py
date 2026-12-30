@@ -14,11 +14,12 @@ from ..runtime import atomic_json
 from ..settings import settings
 
 
-def report():
+def report(database=None):
+    database = (database or paths.DB_PATH).resolve()
     config = load_plan()
     result = {
         "workspace": str(paths.PROJECT_ROOT),
-        "database": str(paths.DB_PATH),
+        "database": str(database),
         "configuration_errors": validate(load()),
         "tools": {},
         "dependencies": {},
@@ -45,10 +46,10 @@ def report():
             result["dependencies"][name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             result["dependencies"][name] = "missing"
-    if not paths.DB_PATH.exists():
+    if not database.exists():
         result["database_status"] = "missing; initialize with lexicon"
         return result
-    with closing(sqlite3.connect(f"file:{paths.DB_PATH}?mode=ro", uri=True)) as conn:
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         result["schema"] = version
         result["supported_schema"] = SCHEMA_VERSION
@@ -89,7 +90,7 @@ def run(out=None, *, database=None, check_media=True, anki=False):
     which of the actions used here it supports."""
     from . import data_review
 
-    result = report()
+    result = report(database)
     if anki:
         from ..anki import capabilities
 

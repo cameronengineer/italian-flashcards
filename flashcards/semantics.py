@@ -77,10 +77,13 @@ def evidence(conn, lx):
     return {"candidates": candidates, "observations": observations}
 
 
+PRIMARY = (
+    "s.active=1 AND s.idx=(SELECT min(s2.idx) FROM senses s2 WHERE s2.lexeme_id=s.lexeme_id AND s2.active=1)"
+)
+
+
 def primary(conn, lid):
-    return conn.execute(
-        "SELECT * FROM senses WHERE lexeme_id=? AND active=1 ORDER BY idx LIMIT 1", (lid,)
-    ).fetchone()
+    return conn.execute(f"SELECT * FROM senses s WHERE lexeme_id=? AND {PRIMARY}", (lid,)).fetchone()
 
 
 def _stored(row, column) -> dict:
@@ -311,7 +314,7 @@ def phrase_variant(lx, sense, plural=False):
     return found
 
 
-def note_hold(conn, key):
+def note_hold(conn, key, context=None):
     """Reason a drill isn't published: it is removed from Anki automatically.
 
     Covers verb forms unsuitable for the meaning and noun-phrase plurals whose
@@ -320,8 +323,12 @@ def note_hold(conn, key):
     if key.startswith("nphrase:"):
         parts = key.split(":")
         if len(parts) >= 4 and parts[3] == "plural":
-            sense = primary(conn, parts[1])
-            lx = conn.execute("SELECT * FROM lexemes WHERE id=?", (parts[1],)).fetchone()
+            sense = context.senses.get(parts[1]) if context else primary(conn, parts[1])
+            lx = (
+                context.roots.get(parts[1])
+                if context
+                else conn.execute("SELECT * FROM lexemes WHERE id=?", (parts[1],)).fetchone()
+            )
             if (
                 sense
                 and lx
@@ -336,13 +343,19 @@ def note_hold(conn, key):
     if len(parts) < 4:
         return None
     _, lid, tense, person, *suffix = parts
-    sense = primary(conn, lid)
+    sense = context.senses.get(lid) if context else primary(conn, lid)
     if not sense or ":".join(suffix) != form_suffix(sense).lstrip(":"):
         return None
-    lx = conn.execute("SELECT * FROM lexemes WHERE id=?", (lid,)).fetchone()
+    lx = (
+        context.roots.get(lid)
+        if context
+        else conn.execute("SELECT * FROM lexemes WHERE id=?", (lid,)).fetchone()
+    )
     reason = exclusion(lx, sense, tense, person)
     if reason:
         return reason
+    if context:
+        return context.exclusions.get((lid, sense["source_id"]), {}).get((tense, person))
     row = conn.execute(
         "SELECT reason FROM form_exclusions WHERE lexeme_id=? AND tense=? AND person=? AND source_id=?",
         (lid, tense, person, sense["source_id"]),

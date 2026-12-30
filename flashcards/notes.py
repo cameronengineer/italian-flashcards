@@ -29,7 +29,7 @@ import re
 import sqlite3
 from collections import defaultdict
 
-from .cards import FACT_TITLES, labels, labels_html
+from .cards import TYPE_LABEL, FACT_TITLES, labels, labels_html
 from .facts import normalise as fact_key
 from .italian import (
     PERSONS,
@@ -48,7 +48,7 @@ from .italian import (
     possessive_phrase,
     with_article,
 )
-from .lexicon import film_examples, film_line_key, image_exists, shown_image, tidy_line
+from .lexicon import film_examples, film_line_key, image_exists, tidy_line
 from . import confusables, decks, overrides, quality, report, semantics
 from .db import transaction
 from .ownership import OWNER_TAG
@@ -69,50 +69,13 @@ from .planning import (
 from .settings import settings
 from .util import audio_filename, md5_hex, print_banner, compressed_audio_name
 
-MODEL_NAME = "Italian Flashcard v4"
-FIELDS = [
-    "Italian",
-    "English",
-    "Hint",
-    "Labels",
-    "Details",
-    "Forms",
-    "IPA",
-    "Example",
-    "Note",
-    "Fact",
-    "FactTitle",
-    "Image",
-    "Audio",
-    "Recognition",
-    "Production",
-    "Source",  # no longer filled or shown; kept so Anki's notetype keeps its fields
-    "Key",
-    # Red / orange boxes for Italian that is easy to mix up (confusables.py).
-    # Last, so fields read by position (tools/build_site.py) keep their places.
-    "Caution",
-]
+from .model import MODEL_NAME, FIELDS, CSS as CSS, TEMPLATES as TEMPLATES, AUTOPLAY_PREFIX as AUTOPLAY_PREFIX
+from .cards import present, SelectedForm, GENDERS as _GENDER
+
 DECK_NPHRASES = decks.NOUN_PHRASES
 DECK_COGNATES = decks.COGNATES
 DECK_MISTAKES = decks.MISTAKES
 
-_TYPE_LABEL = {
-    "noun": "noun",
-    "verb": "verb",
-    "adj": "adjective",
-    "adv": "adverb",
-    "pron": "pronoun",
-    "conj": "conjunction",
-    "prep": "preposition",
-    "intj": "interjection",
-    "article": "article",
-    "num": "number",
-    "letter": "letter",
-    "phrase": "expression",
-    "name": "name",
-    "word": "word",
-}
-_GENDER = {"masculine": "masculine", "feminine": "feminine", "both": "masculine / feminine"}
 _PHRASE_FAMILIES = [
     ("indefinite", None),
     ("prep", "di"),
@@ -266,9 +229,29 @@ def _with_a(english: str) -> str:
     return f"{'an' if _AN.match(english) and not _A.match(english) else 'a'} {english}"
 
 
+class BuildContext:
+    """A single read snapshot. Never retain it across edits to the lexicon."""
+
+    def __init__(self, conn):
+        self.roots = {r["id"]: r for r in conn.execute("SELECT * FROM lexemes")}
+        self.senses = {
+            r["lexeme_id"]: r for r in conn.execute(f"SELECT * FROM senses s WHERE {semantics.PRIMARY}")
+        }
+        self.edited = set(map(tuple, conn.execute("SELECT lexeme_id,field FROM overrides")))
+        self.exclusions = defaultdict(dict)
+        for r in conn.execute("SELECT * FROM form_exclusions"):
+            self.exclusions[r["lexeme_id"], r["source_id"]][r["tense"], r["person"]] = r["reason"]
+        row = conn.execute("SELECT value FROM metadata WHERE key='replaced_images'").fetchone()
+        self.replaced = json.loads(row[0]) if row else {}
+
+    def human(self, lx, field):
+        return (lx["id"], field) in self.edited or json.loads(lx["provenance"] or "{}").get(field) == "human"
+
+
 class _Builder:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
+        self.data = BuildContext(conn)
         self.notes: list[dict] = []
         # Study order without your progress; roots you already know are moved last
         # only in your own order (``known``), never in the exported decks.
@@ -335,17 +318,13 @@ class _Builder:
             self.list_settings.get(l, {}).get("facts", True) for l in self.membership.get(lexeme_id, [])
         )
 
-    def type_label(self, lx, list_id: str | None = None) -> str:
-        t = self.list_settings.get(list_id or self.home_list(lx["id"]), {}).get("type")
-        return t or _TYPE_LABEL.get(lx["pos"], lx["pos"])
-
     def cue(self, lexeme_id: str, prompt: str, hint: str | None) -> tuple[str, str | None]:
         """(English, hint) for the card: Claude's hint without look-alikes of the
         Italian (``cue_check``) while it still matches the word's prompt and hint.
         The English is never replaced: it is the most natural translation."""
         fix = self.cues.get(lexeme_id)
         if fix and fix["prompt"] == prompt and fix["source_hint"] == (hint or ""):
-            lemma = self.conn.execute("SELECT lemma FROM lexemes WHERE id=?", (lexeme_id,)).fetchone()[0]
+            lemma = self.data.roots[lexeme_id]["lemma"]
             if gives_away(prompt, lemma, hint or ""):
                 return prompt, fix["hint"]
         return prompt, hint
@@ -353,13 +332,9 @@ class _Builder:
     def shown(self, lx, english: str) -> tuple[str, str]:
         """(Italian, English) a word's card shows: the plural for a noun that is
         normally plural (gli occhiali = glasses), else its usual form."""
-        if (
-            lx["pos"] != "noun"
-            or lx["card_number"] != "plural"
-            or overrides.is_human(self.conn, lx["id"], "display")
-        ):
+        if lx["pos"] != "noun" or lx["card_number"] != "plural" or self.data.human(lx, "display"):
             return lx["display"], english
-        sense = semantics.primary(self.conn, lx["id"])
+        sense = self.data.senses.get(lx["id"])
         variant = semantics.noun_variant(lx, sense, plural=True) if sense else None
         word, gender = (variant[0], variant[1]) if variant else (lx["plural"], lx["gender"])
         if not word or gender not in ("masculine", "feminine"):
@@ -408,7 +383,8 @@ class _Builder:
             for l in self.membership.get(lexeme_id, [])
         ]
         required = "required" in policies or (not policies and settings.images.required)
-        image_key = shown_image(self.conn, image_key)
+        if image_key in self.data.replaced and not image_exists(image_key):
+            image_key = self.data.replaced[image_key]
         fields["Image"] = "" if policies and all(p == "disabled" for p in policies) else _img(image_key)
         fields["Recognition"] = "1" if recognition else ""
         fields["Production"] = "1" if production else ""
@@ -438,7 +414,7 @@ class _Builder:
         fields = note["fields"]
         reasons = [
             *note["waiting_for"],
-            *quality.reasons(self.conn, note["key"], note["lexeme_id"], fields),
+            *quality.reasons(self.conn, note["key"], note["lexeme_id"], fields, context=self.data),
         ]
         reasons = list(dict.fromkeys(reasons))
         if not (fields["Recognition"] or fields["Production"]):
@@ -480,9 +456,11 @@ class _Builder:
         rows = self.conn.execute(
             f"SELECT * FROM lexemes WHERE id IN ({CARD_ROOTS}) AND ignored IS NULL"
         ).fetchall()
-        senses = defaultdict(list)
-        for s in self.conn.execute("SELECT * FROM senses WHERE active=1 ORDER BY lexeme_id, idx"):
-            senses[s["lexeme_id"]].append(s)
+        hints = {}
+        for lid, hint in self.conn.execute(
+            "SELECT lexeme_id,hint FROM list_items WHERE hint IS NOT NULL ORDER BY rowid"
+        ):
+            hints.setdefault(lid, hint)
         for lx in rows:
             # Every list the word is in gets its own copy of the card, in that
             # list's deck (no deduplication between lists). One copy keeps the
@@ -494,26 +472,21 @@ class _Builder:
             if not key_list:
                 key_list = self.key_lists[lx["id"]] = self.home_list(lx["id"])
             tags = [f"list::{l}" for l in self.all_lists[lx["id"]]] + [f"pos::{lx['pos']}"]
-            if lx["cognate_rule"]:
-                tags.append("cognate")
+            if lx["pos"] == "noun" and lx["lemma"] == "fanculo" and not lx["gender"]:
+                tags[-1] = "pos::intj"
             # deterministic roots (numbers, letters) need no AI sense
             if lx["pos"] in ("num", "letter"):
-                hint_row = self.conn.execute(
-                    "SELECT hint FROM list_items WHERE lexeme_id = ? AND hint IS NOT NULL ORDER BY rowid",
-                    (lx["id"],),
-                ).fetchone()
-                english = (hint_row[0] if hint_row else lx["lemma"]).split(" / ")[0]
+                english = hints.get(lx["id"], lx["lemma"]).split(" / ")[0]
                 sense_rows = [{"prompt": english, "hint": None, "register": None, "note": None, "also": None}]
             else:
                 # One card per word: its main (most obvious) meaning only.
-                sense_rows = (senses.get(lx["id"]) or [])[:1]
+                sense_rows = [self.data.senses[lx["id"]]] if lx["id"] in self.data.senses else []
             blocked = None
             if not sense_rows:
                 blocked = "awaiting AI"
                 sense_rows = [{"prompt": "", "hint": None, "register": None, "note": None, "also": None}]
             card_type = "phrase" if lx["pos"] == "phrase" else "vocab"
             s = sense_rows[0]
-            details, forms = self._details(lx)
             # Not when the note says it already (Synonym: nulla. · also: nulla).
             said = s["also"] and s["also"].casefold() in (s["note"] or "").casefold()
             also = f"also: {s['also']}" if s["also"] and not said else None
@@ -544,14 +517,7 @@ class _Builder:
                         "Italian": _esc(italian),
                         "English": _esc(english),
                         "Hint": _esc(hint),
-                        "Labels": labels_html(
-                            labels(
-                                type=self.type_label(lx, list_id),
-                                extra=f"register: {s['register']}" if s["register"] else None,
-                            )
-                        ),
-                        "Details": _esc(details),
-                        "Forms": _esc(forms),
+                        **self.presentation(lx, italian, s["register"]),
                         "IPA": _esc(lx["ipa"]),
                         "Example": self.example_field(lx["id"]),
                         "Note": _esc(note),
@@ -642,10 +608,9 @@ class _Builder:
 
     def _answer(self, note: dict) -> confusables.Answer:
         """A card and the short cues stored for its word, best first: the word's hint,
-        what its English has in brackets, how formal it is, and for a cognate its part
-        of speech (the only card whose pill doesn't show it)."""
-        lx = self.conn.execute("SELECT * FROM lexemes WHERE id=?", (note["lexeme_id"],)).fetchone()
-        sense = semantics.primary(self.conn, lx["id"])
+        what its English has in brackets, and how formal it is."""
+        lx = self.data.roots[note["lexeme_id"]]
+        sense = self.data.senses.get(lx["id"])
         prompt, stored = (sense["prompt"], sense["hint"]) if sense else ("", None)
         fix = self.cues.get(lx["id"])
         if not stored and fix and fix["prompt"] == prompt and not fix["source_hint"]:
@@ -654,26 +619,47 @@ class _Builder:
             stored = self.cue(lx["id"], prompt, stored)[1]
         # "formal word", as "formal" alone on a verb form means the formal you (Lei).
         register = f"{sense['register']} word" if sense and sense["register"] else ""
-        kind = _TYPE_LABEL.get(lx["pos"], "") if note["card_type"] == "cognate" else ""
         return confusables.Answer(
             lx["id"],
             quality.text(note["fields"]["Italian"]),
             lx["lemma"],
             prompt,
-            tuple(h for h in (stored, confusables.bracketed(prompt), register, kind) if h),
+            tuple(h for h in (stored, confusables.bracketed(prompt), register) if h),
             (sense["also"] if sense else "") or "",
         )
 
-    def _details(self, lx) -> tuple[str, str]:
+    def presentation(self, lx, italian, register, rule=""):
+        sense = self.data.senses.get(lx["id"])
+        pos = lx["pos"]
+        # SUBTLEX tags the exclamation NOM. Preserve its historical key and
+        # frequency deck while teaching the actual use on the card.
+        if pos == "noun" and lx["lemma"] == "fanculo" and not lx["gender"]:
+            pos = "intj"
+        gender = None
+        plural = False
+        if pos == "noun":
+            features = semantics.features(sense)
+            gender = lx["gender"]
+            if not self.data.human(lx, "gender"):
+                gender = features.get("singular_gender") or gender
+            plural = bool(re.match(r"^(le|gli|i) ", italian)) and lx["card_number"] == "plural"
+            if plural:
+                variant = semantics.noun_variant(lx, sense, plural=True) if sense else None
+                gender = variant[1] if variant else features.get("plural_gender") or gender
+        details, forms = ("", "") if rule or plural or pos != lx["pos"] else self._extras(lx)
+        return present(SelectedForm(pos, italian, register, gender, plural, details, forms, rule))
+
+    def _details(self, lx):
+        fields = self.presentation(lx, self.shown(lx, "")[0], None)
+        return html.unescape(fields["Details"]), html.unescape(fields["Forms"])
+
+    def _extras(self, lx) -> tuple[str, str]:
         if lx["pos"] == "noun":
-            parts = [_GENDER.get(lx["gender"] or "")]
-            sense = semantics.primary(self.conn, lx["id"])
+            parts = []
+            sense = self.data.senses.get(lx["id"])
             variant = semantics.noun_variant(lx, sense, plural=True) if sense else None
-            if lx["card_number"] == "plural":  # the card shows the plural itself
-                gender = variant[1] if variant else lx["gender"]
-                return f"{_GENDER.get(gender or '', '')} plural".strip(), ""
-            if lx["card_number"] == "singular":  # no plural taught
-                return " · ".join(p for p in parts if p), ""
+            if lx["card_number"] in ("singular", "plural"):
+                return "", ""
             if not variant and lx["plural"] and sense:
                 # No English plural (la poesia = poetry), or a noun for men and women:
                 # i/le clienti, i turisti / le turiste; one in -o is the men's (gli indios).
@@ -688,11 +674,24 @@ class _Builder:
             return " · ".join(p for p in parts if p), ""
         if lx["pos"] == "adj":
             f = json.loads(lx["forms_json"] or "{}") or adjective_forms(lx["lemma"])
+            if not f:
+                if lx["lemma"] == "tale":
+                    return "", "tale · tali"
+                if lx["lemma"] == "mila":
+                    return "", "mille · -mila"
+                if lx["lemma"] in {"ogni", "qualche", "ex", "top", "mini", "sottosopra", "sottoterra"}:
+                    return "", "invariable"
             forms = [f.get(k) for k in ("ms", "fs", "mp", "fp")]
             return "", " · ".join(dict.fromkeys(x for x in forms if x))
+        if (
+            lx["pos"] == "verb"
+            and lx["lemma"] == "competere"
+            and not (json.loads(lx["forms_json"] or "{}").get("past_participle") or "").strip("-—")
+        ):
+            return "no compound tenses", ""
         if lx["pos"] == "verb" and lx["forms_json"]:
             info = json.loads(lx["forms_json"])
-            sense = semantics.primary(self.conn, lx["id"])
+            sense = self.data.senses.get(lx["id"])
             aux = semantics.auxiliary_label(lx, sense)
             memorise = irregularities(lx["lemma"], info)
             parts = [
@@ -722,29 +721,18 @@ class _Builder:
             "SELECT p.* FROM form_prompts p JOIN senses s ON s.lexeme_id=p.lexeme_id AND s.source_id=p.source_id AND s.active=1"
         ):
             prompts[r["lexeme_id"]][(r["tense"], r["person"])] = r["english"]
-        meanings = {
-            r["lexeme_id"]: r["prompt"]
-            for r in self.conn.execute(
-                "SELECT lexeme_id, prompt FROM senses WHERE active=1 AND idx = (SELECT min(s2.idx) FROM senses s2 WHERE s2.lexeme_id=senses.lexeme_id AND s2.active=1)"
-            )
-        }
+        meanings = {lid: s["prompt"] for lid, s in self.data.senses.items()}
         publication = form_publication()
         tense_rank = {
             t: i for i, t in enumerate(dict.fromkeys(publication["learning_tenses"] + publication["tenses"]))
         }
         for vid in full_form_verbs(self.conn):
-            lx = self.conn.execute("SELECT * FROM lexemes WHERE id = ?", (vid,)).fetchone()
+            lx = self.data.roots[vid]
             info = json.loads(lx["forms_json"] or "{}")
             cls = conjugation_class(lx["lemma"], info.get("forms", {}).get("presente", {}).get("io"))
             model = lx["lemma"] in MODEL_VERBS.values()
-            sense = semantics.primary(self.conn, vid)
-            exclusions = {
-                (r["tense"], r["person"])
-                for r in self.conn.execute(
-                    "SELECT tense,person FROM form_exclusions WHERE lexeme_id=? AND source_id=?",
-                    (vid, sense["source_id"] if sense else None),
-                )
-            }
+            sense = self.data.senses.get(vid)
+            exclusions = self.data.exclusions.get((vid, sense["source_id"] if sense else None), {})
             for tense, persons in verb_forms(lx, sense).items():
                 for person, (display, audio) in persons.items():
                     key = f"form:{vid}:{tense}:{person}{semantics.form_suffix(sense)}"
@@ -786,7 +774,7 @@ class _Builder:
         corrected = overrides.phrase_changes(self.conn, "form_prompts")
         dropped = overrides.phrase_changes(self.conn, "form_drops")
         for lx in self.conn.execute(
-            """SELECT l.*, s.prompt FROM lexemes l JOIN senses s ON s.lexeme_id = l.id AND s.active=1 AND s.idx = (SELECT min(s2.idx) FROM senses s2 WHERE s2.lexeme_id=l.id AND s2.active=1)
+            f"""SELECT l.*, s.prompt FROM lexemes l JOIN senses s ON s.lexeme_id = l.id AND {semantics.PRIMARY}
                WHERE l.pos = 'noun' AND l.status = 'ready' AND l.ignored IS NULL
                  AND l.id IN ("""
             + CARD_ROOTS
@@ -795,7 +783,7 @@ class _Builder:
             word = lx["lemma"]
             if lx["display"] == word:  # months take no article: ad aprile, not all'aprile
                 continue
-            sense = semantics.primary(self.conn, lx["id"])
+            sense = self.data.senses.get(lx["id"])
             singular = semantics.phrase_variant(lx, sense)
             plural_variant = semantics.phrase_variant(lx, sense, plural=True)
             if not singular or singular[1] not in {"masculine", "feminine"}:
@@ -886,7 +874,7 @@ class _Builder:
             return
         words = []
         for r in self.conn.execute(
-            """SELECT l.*, s.prompt FROM lexemes l JOIN senses s ON s.lexeme_id = l.id AND s.active=1 AND s.idx=0
+            f"""SELECT l.*, s.prompt,s.register FROM lexemes l JOIN senses s ON s.lexeme_id = l.id AND {semantics.PRIMARY}
                WHERE l.status = 'ready' AND l.ignored IS NULL AND l.pos NOT IN ('phrase', 'num', 'letter')
                  AND l.id IN ("""
             + CARD_ROOTS
@@ -916,8 +904,9 @@ class _Builder:
                 fields={
                     "Italian": _esc(r["display"]),
                     "English": _esc(r["prompt"]),
-                    "Labels": labels_html(labels(type="cognate")),
-                    "Details": _esc(rule + (f" · like {', '.join(like)}" if like else "")),
+                    **self.presentation(
+                        r, r["display"], r["register"], rule + (f" · like {', '.join(like)}" if like else "")
+                    ),
                     "Audio": _snd(_spoken(r["display"])),
                 },
                 tags=["cognate", f"cognate::{it_suffix.strip('-')}"],
@@ -927,6 +916,26 @@ class _Builder:
                 production=True,
                 audio_text=_spoken(r["display"]),
             )
+
+        # The tag describes eligibility for this exercise, not general similarity.
+        eligible = {r["id"] for r, _ in words}
+        groups = defaultdict(list)
+        for n in self.notes:
+            if n["card_type"] == "vocab" and n["lexeme_id"] in eligible:
+                n["tags"] = sorted([*n["tags"], "cognate"])
+            if n["card_type"] == "cognate":
+                groups[quality.text(n["fields"]["English"]).casefold()].append(n)
+        # Keep useful sense cues even when POS alone now separates the cards.
+        for group in groups.values():
+            if len(group) < 2:
+                continue
+            hints, _, _ = confusables.tell_apart([self._answer(n) for n in group])
+            for n in group:
+                if (hint := hints.get(n["lexeme_id"])) and hint.casefold() != TYPE_LABEL.get(
+                    self.data.roots[n["lexeme_id"]]["pos"]
+                ):
+                    n["fields"]["Hint"] = _esc(yall(hint))
+                    self.settle(n)
 
     def mistake_notes(self):
         for r in self.conn.execute("SELECT * FROM mistakes"):
@@ -1010,7 +1019,7 @@ def build(conn: sqlite3.Connection) -> dict:
         conn.executemany("UPDATE lexemes SET key_list=? WHERE id=?", [(v, k) for k, v in b.key_lists.items()])
         conn.execute("DELETE FROM v4_notes")
         conn.executemany(
-            "INSERT OR REPLACE INTO v4_notes (key, lexeme_id, card_type, deck, fields_json, fields_hash, tags, sort_order, ready, blocked_by, audio_text, deck_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO v4_notes (key, lexeme_id, card_type, deck, fields_json, fields_hash, tags, sort_order, ready, blocked_by, audio_text, deck_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     n["key"],
@@ -1033,6 +1042,9 @@ def build(conn: sqlite3.Connection) -> dict:
         )
         conn.execute(
             "INSERT OR REPLACE INTO metadata VALUES('notes_generation',coalesce((SELECT value FROM metadata WHERE key='source_generation'),'manual'))"
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO metadata VALUES('renderer_version',?)", (quality.renderer_version(),)
         )
     counts = defaultdict(lambda: [0, 0])
     for n in b.notes:
@@ -1068,145 +1080,3 @@ def signature(conn: sqlite3.Connection) -> str:
 
 
 __all__ = ["build", "MODEL_NAME", "FIELDS"]
-
-
-# ── v4 notetype (created and kept in sync by the reconciler) ───────────────
-
-CSS = """
-.card { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  font-size: 18px; text-align: center; color: #333; background-color: #f4f4f9; padding: 10px; }
-.card-container { background-color: white; border-radius: 15px; padding: 20px;
-  box-shadow: 0 2px 5px rgba(0,0,0,0.1); max-width: 90%; margin: 0 auto; }
-.meta-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.pill { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 0.75em;
-  font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
-.pill.type { background-color: #f3e8ff; color: #6b21a8; }
-.pill.tense { background-color: #ede9fe; color: #5b21b6; }
-.pill.subject { background-color: #fce7f3; color: #9d174d; }
-.pill.phrase { background-color: #fef3c7; color: #92400e; }
-.pill.preposition { background-color: #fef9c3; color: #713f12; }
-.pill.number { background-color: #e0f2fe; color: #075985; }
-.pill.register { background-color: #fee2e2; color: #991b1b; }
-.front-text { font-size: 2em; font-weight: 700; color: #2c3e50; line-height: 1.3; }
-.hint { margin-top: 6px; color: #6b7280; font-size: 0.9em; font-style: italic; }
-.back-highlight { font-size: 2em; font-weight: 700; color: #e74c3c; margin-bottom: 8px; }
-.ipa { color: #6b7280; font-size: 0.95em; margin-top: 4px; }
-.details, .forms { font-size: 1.05em; color: #6b7280; font-style: italic; line-height: 1.5; margin-top: 6px; }
-.forms { font-style: normal; color: #374151; }
-.example { margin: 14px auto 0; max-width: 34em; color: #374151; font-size: 0.95em; line-height: 1.5; }
-.example .src { color: #9ca3af; font-size: 0.85em; }
-.example .literal { color: #6b7280; font-size: 0.88em; }
-.note { margin-top: 10px; color: #4b5563; font-size: 0.9em; }
-.fact { margin: 16px auto 0; max-width: 34em; padding: 10px 14px; border-left: 4px solid #f59e0b;
-  border-radius: 8px; background-color: #fffbeb; color: #78350f; font-size: 0.85em; line-height: 1.5; text-align: left; }
-.fact-title { display: block; font-size: 0.75em; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.06em; color: #b45309; margin-bottom: 2px; }
-.caution { margin: 12px auto 0; max-width: 34em; padding: 8px 12px; border: 2px solid; border-radius: 8px;
-  font-size: 0.85em; line-height: 1.5; text-align: left; }
-.caution-title { display: block; font-size: 0.75em; font-weight: 700; text-transform: uppercase;
-  letter-spacing: 0.06em; margin-bottom: 2px; }
-.caution.same { border-color: #dc2626; background-color: #fef2f2; color: #991b1b; }
-.caution.lookalike { border-color: #ea580c; background-color: #fff7ed; color: #9a3412; }
-.card-image { margin: 12px 0; }
-.card-image img { max-height: 420px; max-width: 100%; border-radius: 10px; }
-hr#answer { border: 0; border-top: 1px solid #ddd; margin: 20px 0; }
-.nightMode .card, .night_mode .card { background-color: #1f2937; color: #e5e7eb; }
-.nightMode .card-container, .night_mode .card-container { background-color: #111827; }
-.nightMode .front-text, .night_mode .front-text { color: #f3f4f6; }
-.nightMode .forms, .night_mode .forms, .nightMode .example, .night_mode .example { color: #d1d5db; }
-.nightMode .example .literal, .night_mode .example .literal { color: #9ca3af; }
-.nightMode .fact, .night_mode .fact { background-color: #3b2a12; color: #fde68a; }
-.nightMode .fact-title, .night_mode .fact-title { color: #fbbf24; }
-.nightMode .caution.same, .night_mode .caution.same { background-color: #3f1416; color: #fecaca; border-color: #f87171; }
-.nightMode .caution.lookalike, .night_mode .caution.lookalike { background-color: #3b1d0b; color: #fed7aa; border-color: #fb923c; }
-"""
-
-#: Red / orange look-alike boxes, on the answer side only so they never give the answer away.
-_CAUTION = "\n  {{#Caution}}{{Caution}}{{/Caution}}"
-
-#: AnkiWeb never autoplays recordings (the Anki apps do), so a small script plays
-#: them there: on every card in the pipeline's decks, and only on AnkiWeb.
-AUTOPLAY_PREFIX = decks.PREFIX
-
-
-def _autoplay(side: str) -> str:
-    """The AnkiWeb autoplay script for one side: "question" plays the front's
-    recording (not again when the answer repeats the front), "answer" plays the
-    first recording below the answer line."""
-    return f"""
-<div class="fc-autoplay" data-deck="{{{{Deck}}}}" data-side="{side}" hidden></div>
-<script>
-(function () {{
-  var prefix = {json.dumps(AUTOPLAY_PREFIX)};
-  if (!/(^|\\.)(ankiweb|ankiuser)\\.net$/.test(location.hostname)) return;
-  var marks = document.querySelectorAll(".fc-autoplay");
-  var mark = marks[marks.length - 1];
-  if (!mark || (mark.getAttribute("data-deck") || "").indexOf(prefix) !== 0) return;
-  var answer = document.getElementById("answer");
-  if (mark.getAttribute("data-side") === "question" && answer) return;
-  setTimeout(function () {{
-    var sounds = Array.prototype.slice.call(document.querySelectorAll("audio")).filter(function (a) {{
-      return !answer || (answer.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
-    }});
-    if (!sounds.length) return;
-    var playing = sounds[0].play();
-    if (playing && playing.catch) playing.catch(function () {{}});
-  }}, 0);
-}})();
-</script>"""
-
-
-_EXTRAS = """
-  {{#Details}}<div class="details">{{Details}}</div>{{/Details}}
-  {{#Forms}}<div class="forms">{{Forms}}</div>{{/Forms}}
-  {{#Example}}<div class="example">{{Example}}</div>{{/Example}}
-  {{#Note}}<div class="note">{{Note}}</div>{{/Note}}
-  {{#Fact}}<div class="fact"><span class="fact-title">{{FactTitle}}</span>{{Fact}}</div>{{/Fact}}
-"""
-
-TEMPLATES = [
-    {
-        "Name": "Recognition",
-        "Front": """{{#Recognition}}
-<div class="card-container">
-  {{Labels}}
-  <div class="front-text">{{Italian}}</div>
-  {{#IPA}}<div class="ipa">{{IPA}}</div>{{/IPA}}
-  {{Audio}}
-</div>"""
-        + _autoplay("question")
-        + """
-{{/Recognition}}""",
-        "Back": """{{FrontSide}}
-<hr id="answer">
-<div class="card-container">
-  <div class="back-highlight">{{English}}</div>
-  {{#Hint}}<div class="hint">{{Hint}}</div>{{/Hint}}"""
-        + _CAUTION
-        + """
-  {{#Image}}<div class="card-image">{{Image}}</div>{{/Image}}"""
-        + _EXTRAS
-        + "</div>",
-    },
-    {
-        "Name": "Production",
-        "Front": """{{#Production}}
-<div class="card-container">
-  {{#Image}}<div class="card-image">{{Image}}</div>{{/Image}}
-  {{Labels}}
-  <div class="front-text">{{English}}</div>
-  {{#Hint}}<div class="hint">{{Hint}}</div>{{/Hint}}
-</div>
-{{/Production}}""",
-        "Back": """{{FrontSide}}
-<hr id="answer">
-<div class="card-container">
-  <div class="back-highlight">{{Italian}}</div>
-  {{#IPA}}<div class="ipa">{{IPA}}</div>{{/IPA}}
-  {{Audio}}"""
-        + _autoplay("answer")
-        + _CAUTION
-        + _EXTRAS
-        + "</div>",
-    },
-]
